@@ -36,10 +36,17 @@ jobs:
       # job failed on `invalid register r0` before reaching a single test of ours.
       - run: cargo clippy --locked --workspace --exclude catcard-fw --exclude catcard-kernel --all-targets
       - run: cargo test --locked --workspace --exclude catcard-fw --exclude catcard-kernel
+      - run: cargo screens --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: q1-screens
+          path: out/screens/*.png
+          if-no-files-found: error
       # The SP 800-90B estimators behind tools/trng_assess.py, against known inputs.
       - run: python3 tools/test_trng_assess.py
       # The RngHealth report as tools/rng_report.py reads it, against the firmware's vector.
       - run: python3 tools/test_rng_report.py
+      - run: python3 tools/test_stackdepth.py
 
   firmware:
     name: ${{ matrix.board }} ${{ matrix.chains }}${{ matrix.games && ' +games' || '' }}

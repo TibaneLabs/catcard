@@ -355,7 +355,6 @@ pub struct QrLayout {
 /// modules. Break ties in favour of more text blocks per line. On the small OLED keep
 /// the widest text that fits to avoid using extra rows for little gain.
 ///
-///
 /// Where a QR and `chars` characters of text would go on a `w` by `h` panel, or `None` if
 /// no arrangement fits. [`qr_with_text`] draws exactly this; it is separate so a caller can
 /// compare arrangements -- a shorter payload, a different error-correction level -- before

@@ -8,6 +8,7 @@ use crate::st7789::{SLATE, WIDTH, rgb565};
 /// Reserved status rows, including the separator.
 pub const BAR_H: usize = 16;
 pub const STRIP_INK: Level = 9;
+// Q1 labels match the printed keys. Source: hw-reference/gpio-peripherals.md §Q/Q1 [C].
 pub const CONFIRM: KeyMark = KeyMark::Word("ENTER");
 pub const CANCEL: KeyMark = KeyMark::Word("CANCEL");
 
