@@ -351,9 +351,11 @@ pub struct QrLayout {
 ///
 /// So the text gets the larger face wherever the panel can hold the whole payload in it,
 /// dropping to the small face rather than truncating: a partly shown address is not
-/// something anybody can check. Within a face, four blocks a line are tried first, then
-/// three, then two -- the QR keeps whatever width is left, and if that leaves less than one
-/// pixel per module nothing is drawn and the caller is told.
+/// something anybody can check. On a roomy panel trade shorter text lines for larger
+/// modules. Break ties in favour of more text blocks per line. On the small OLED keep
+/// the widest text that fits to avoid using extra rows for little gain.
+///
+///
 /// Where a QR and `chars` characters of text would go on a `w` by `h` panel, or `None` if
 /// no arrangement fits. [`qr_with_text`] draws exactly this; it is separate so a caller can
 /// compare arrangements -- a shorter payload, a different error-correction level -- before
@@ -372,6 +374,7 @@ pub fn qr_text_fit(
     for (large, face) in [(true, faces.0), (false, faces.1)] {
         let cw = face.advance(b'0').max(1);
         let row = face.line_height() + gap;
+        let mut best: Option<QrLayout> = None;
         for blocks in (1..=BLOCKS_PER_LINE).rev() {
             let cols = blocks * BLOCK + (blocks - 1);
             let text_w = cols * cw;
@@ -383,12 +386,20 @@ pub fn qr_text_fit(
             if scale == 0 {
                 continue;
             }
-            return Some(QrLayout {
-                scale,
-                quiet,
-                blocks,
-                large,
-            });
+            if best.is_none_or(|prior| scale > prior.scale) {
+                best = Some(QrLayout {
+                    scale,
+                    quiet,
+                    blocks,
+                    large,
+                });
+                if w <= 128 {
+                    return best;
+                }
+            }
+        }
+        if best.is_some() {
+            return best;
         }
     }
     None
@@ -740,12 +751,19 @@ mod tests {
     const TAPROOT: &str = "BC1P0XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQZK5JJ0";
 
     #[test]
-    fn the_roomy_panel_shows_the_address_large_four_blocks_to_a_line() {
+    fn roomy_panel_uses_the_largest_symbol_beside_the_whole_large_address() {
         let mut c = Gray320x240::new();
         let got = qr_with_text(&mut c, q1_faces(), 2, 29, checker, TAPROOT).unwrap();
         assert!(got.large, "the Q1 has room for the large face");
-        assert_eq!(got.blocks, 4);
-        assert!(got.scale >= 3, "the symbol still has room: {}", got.scale);
+        assert_eq!(got.blocks, 2);
+        assert_eq!(got.scale, 6);
+        assert_eq!(got.quiet, QUIET_ZONE);
+        // The last block must be visible at the bottom right.
+        assert!(inked(&c, 280, 186, 320, 206));
+        assert_eq!(
+            qr_text_fit(q1_faces(), 2, 29, TAPROOT.len(), 320, 224),
+            Some(got)
+        );
     }
 
     #[test]

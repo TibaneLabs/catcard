@@ -4,8 +4,8 @@
 //!
 //! - **Which modifiers are down.** The Q1 has a real keyboard, and a passphrase typed
 //!   with SHIFT held is a different passphrase -- one that opens a different, empty
-//!   wallet with no error to say so. The indicators are dim when the modifier is up and
-//!   full ink while it is held, so a person can see what they are about to type.
+//!   wallet with no error to say so. Only active modifiers are visible. Each has a fixed
+//!   slot so the wallet indicator stays put as the user types.
 //! - **Whether a passphrase is in force**, which decides which wallet everything else on
 //!   the screen belongs to.
 //! - **Which wallet that is**, as the master fingerprint -- the same four bytes a
@@ -22,11 +22,7 @@ use crate::canvas::{Canvas, INK, Level, PAPER};
 use crate::face::Face;
 use crate::text::{draw_text_in, width_of};
 
-/// Ink for a modifier that is not held, or a state that is off.
-///
-/// Present but plainly inactive. Stock greys them the same way, and the alternative --
-/// hiding them until they matter -- makes the bar's width jump around and gives a person
-/// nothing to learn the layout from.
+/// Ink for the rule and the default wallet label.
 pub const DIM: Level = 6;
 
 /// Where the device's power is coming from.
@@ -136,7 +132,10 @@ pub fn render<C: Canvas + ?Sized, F: Face + ?Sized>(canvas: &mut C, font: &F, st
         ("SYM", status.symbol),
         ("CAPS", status.caps),
     ] {
-        x = draw_text_in(canvas, font, x, y, text, level(on)) + GAP;
+        if on {
+            draw_text_in(canvas, font, x, y, text, INK);
+        }
+        x += width_of(font, text) + GAP;
     }
     let _ = draw_text_in(
         canvas,

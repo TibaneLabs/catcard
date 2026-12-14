@@ -21,27 +21,31 @@ fn ink_in(canvas: &Gray320x240, x0: usize, x1: usize, y0: usize, y1: usize) -> u
     sum
 }
 
-/// The whole point: a held modifier is brighter than one that is not.
-///
-/// A passphrase typed with SHIFT held is a different passphrase, opening a different and
-/// empty wallet with nothing to say so. This indicator is the only warning there is.
 #[test]
-fn a_held_modifier_is_brighter_than_one_that_is_not() {
-    let h = height(&FONT);
-    let up = bar(&Status::default());
-    let down = bar(&Status {
-        shift: true,
+fn only_active_modifiers_are_visible_and_the_wallet_stays_put() {
+    let h = height(&FONT) - 1; // exclude the rule
+    let wallet = Status {
+        key: "PASSPHRASE",
+        key_set: true,
         ..Status::default()
-    });
-
-    // "SHIFT" is the first word, in the left margin.
-    let quiet = ink_in(&up, 0, 40, 0, h);
-    let loud = ink_in(&down, 0, 40, 0, h);
-    assert!(quiet > 0, "an inactive modifier should still be legible");
-    assert!(
-        loud > quiet,
-        "holding SHIFT did not brighten it: {quiet} -> {loud}"
-    );
+    };
+    let off = bar(&wallet);
+    let start = MARGIN + width_of(&FONT, "SHIFTSYMCAPS") + 2 * GAP + GROUP_GAP;
+    assert_eq!(ink_in(&off, 0, start, 0, h), 0);
+    for bits in 1..8 {
+        let active = bar(&Status {
+            shift: bits & 1 != 0,
+            symbol: bits & 2 != 0,
+            caps: bits & 4 != 0,
+            ..wallet
+        });
+        assert!(ink_in(&active, 0, start, 0, h) > 0);
+        for y in 0..h {
+            for x in start..320 {
+                assert_eq!(off.get(x, y), active.get(x, y));
+            }
+        }
+    }
 }
 
 /// Each indicator responds to its own flag and not to another's.

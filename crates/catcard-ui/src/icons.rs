@@ -108,8 +108,20 @@ pub fn draw_key_hint<C: crate::canvas::Canvas + ?Sized, F: crate::face::Face + ?
     match mark {
         KeyMark::Icon(icon) => draw_hint(fb, icon, font, x, y, label),
         KeyMark::Word(word) => {
-            let at = crate::text::draw_text(fb, font, x, y, word);
-            crate::text::draw_text(fb, font, at + font.advance(b' '), y, label)
+            // Borrow the padding from the space after the word. This keeps the
+            // same line width even for the longest pair of choices.
+            let width = crate::text::width_of(font, word);
+            let gap = font.advance(b' ');
+            let pad = gap / 3;
+            fb.fill_rect(
+                x,
+                y,
+                width + 2 * pad,
+                font.line_height(),
+                crate::canvas::INK,
+            );
+            crate::text::draw_text_in(fb, font, x + pad, y, word, crate::canvas::PAPER);
+            crate::text::draw_text(fb, font, x + width + gap, y, label)
         }
     }
 }
@@ -371,6 +383,7 @@ mod tests {
         let mark = KeyMark::Word("ENTER");
         let mut c = Gray320x240::new();
         let end = draw_key_hint(&mut c, f, 0, 0, mark, "accept");
+        assert!((0..14).all(|y| c.get(0, y) != PAPER && c.get(39, y) == PAPER));
         assert_eq!(end, ("ENTER".len() + 1 + "accept".len()) * 7);
         assert_eq!(
             key_hint_width(f, mark, "accept"),
@@ -378,7 +391,7 @@ mod tests {
             "width disagrees with the draw"
         );
         assert!(
-            (0..14).any(|y| (0..35).any(|x| c.get(x, y) != PAPER)),
+            (0..14).any(|y| (2..37).any(|x| c.get(x, y) == PAPER)),
             "no word drawn"
         );
     }
