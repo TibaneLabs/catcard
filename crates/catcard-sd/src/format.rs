@@ -354,7 +354,7 @@ mod tests {
             let mut store = self.store.borrow_mut();
             for (i, chunk) in buf.chunks(BLOCK_LEN).enumerate() {
                 if let Some(Fault::Data(marker)) = self.fault.get()
-                    && chunk == [marker; BLOCK_LEN]
+                    && chunk.starts_with(&[marker; 32])
                 {
                     self.fault.set(None);
                     return Err(());
@@ -498,9 +498,11 @@ mod tests {
 
     #[test]
     fn failed_exports_release_both_names_and_space_after_remount() {
-        let mut body = [b'B'; BLOCK_LEN * 3];
+        let mut body = [b'B'; BLOCK_LEN * 2 + 32];
         body[..BLOCK_LEN].fill(b'A');
-        let sig = [b'S'; BLOCK_LEN];
+        body[BLOCK_LEN * 2..].fill(b'b');
+        let mut sig = [b'S'; BLOCK_LEN + 32];
+        sig[BLOCK_LEN..].fill(b's');
         for bytes in EXPORT_SIZES {
             let mem = export_volume(bytes);
             mem.mount().write_export("/old", b"original", None).unwrap();
@@ -508,8 +510,10 @@ mod tests {
             for (fault, err) in [
                 (Fault::Read, ExportError::Create),
                 (Fault::Data(b'S'), ExportError::Write),
+                (Fault::Data(b's'), ExportError::Flush),
                 (Fault::Flush(1), ExportError::Flush),
                 (Fault::Data(b'B'), ExportError::Write),
+                (Fault::Data(b'b'), ExportError::Flush),
                 (Fault::Flush(2), ExportError::Flush),
             ] {
                 let mut vol = mem.mount();

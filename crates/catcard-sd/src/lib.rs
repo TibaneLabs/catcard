@@ -911,12 +911,15 @@ impl<D: fat::SectorDriver, const S: usize> AnyVolume<D, S> {
 
     fn write_new(&mut self, path: &str, bytes: &[u8]) -> Result<(), ExportError> {
         let mut file = self.create_file(path).map_err(|_| ExportError::Create)?;
-        let write = file.write_all(self, bytes).map_err(|_| ExportError::Write);
-        // Even a failed write can have allocated clusters. Record that chain
-        // for remove_file to reclaim. Both file backends also flush the volume.
-        let flush = file.flush(self).map_err(|_| ExportError::Flush);
-        let result = write.and(flush);
+        let result = file
+            .write_all(self, bytes)
+            .map_err(|_| ExportError::Write)
+            .and_then(|_| file.flush(self).map_err(|_| ExportError::Flush));
         if result.is_err() {
+            // A write or a flush of the last partial sector can fail before
+            // the directory records the chain. Give remove_file a chance
+            // to reclaim those clusters, even after a transient flush error.
+            let _ = file.flush(self);
             self.discard_new(path)?;
         }
         result
