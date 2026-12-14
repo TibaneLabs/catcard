@@ -9125,6 +9125,16 @@ pub(crate) fn scroll_choice(
     ui: &mut Ui<'_>,
     view: &mut catcard_ui::scroll::ScrollView<'_>,
 ) -> bool {
+    scroll_choice_with_hint(ui, view, "accept")
+}
+
+/// Like [`scroll_choice`], with the Q1's ENTER hint naming what happens at the
+/// bottom. Advancing to the next review page is a separate step from signing.
+pub(crate) fn scroll_choice_with_hint(
+    ui: &mut Ui<'_>,
+    view: &mut catcard_ui::scroll::ScrollView<'_>,
+    #[cfg_attr(not(feature = "board-q1"), allow(unused_variables))] at_end: &str,
+) -> bool {
     let mut events = [Event::Pressed(Key::Cancel); KEYS];
     let mut keys: heapless::Vec<Key, { KEYS + 1 }> = heapless::Vec::new();
     // On the Q1 the foot of the screen says what the two keys do, and stays put while the
@@ -9149,7 +9159,7 @@ pub(crate) fn scroll_choice(
             c.fill_rect(0, top, w, 1, display::STRIP_INK);
             let small = display::FONTS.small;
             let y = top + 5;
-            let enter = if view.at_end() { "accept" } else { "more" };
+            let enter = if view.at_end() { at_end } else { "more" };
             let x = draw_key_hint(c, small, display::FONTS.margin, y, display::CONFIRM, enter);
             draw_key_hint(
                 c,

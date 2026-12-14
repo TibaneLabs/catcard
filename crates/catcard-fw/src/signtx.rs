@@ -2084,22 +2084,14 @@ fn review_page(
         }
     }
 
+    let action = if last { "sign" } else { "next page" };
     let mut line = Text::new();
-    if last {
-        let _ = write!(
-            line,
-            "{} sign   {} cancel",
-            display::CONFIRM_KEY,
-            display::CANCEL_KEY
-        );
-    } else {
-        let _ = write!(
-            line,
-            "{} next page   {} cancel",
-            display::CONFIRM_KEY,
-            display::CANCEL_KEY
-        );
-    }
+    let _ = write!(
+        line,
+        "{} {action}   {} cancel",
+        display::CONFIRM_KEY,
+        display::CANCEL_KEY
+    );
     say(texts, &mut small, line, true);
 
     let mut doc: heapless::Vec<Line, { LINES + 1 }> = heapless::Vec::new();
@@ -2122,7 +2114,7 @@ fn review_page(
     if lost.get() || !view.whole() {
         return Page::TooLong;
     }
-    Page::Answered(menu::scroll_choice(ui, &mut view))
+    Page::Answered(menu::scroll_choice_with_hint(ui, &mut view, action))
 }
 
 /// The unusual-change warning at its longest: "unusual change path ", a path of

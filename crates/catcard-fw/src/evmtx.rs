@@ -579,24 +579,28 @@ pub(crate) fn confirm_message(
         doc.push(Line::body(row).small().wrapped())
             .map_err(|_| "message has too many lines")?;
     }
-    if !fits(&doc) {
-        return Err("too long to show here");
-    }
     let mut view = ScrollView::build(
         &doc,
         crate::display::SCREEN_W,
         crate::display::SCREEN_H,
         crate::display::FONTS,
     );
+    if !view.whole() {
+        return Err("too long to show here");
+    }
     Ok(crate::menu::scroll_choice(ui, &mut view))
 }
 
-/// Whether every line of `doc` is in the view once wrapped. A view holds so many rows
-/// and stops; one that came out full may have stopped short, and the rows it dropped
-/// would be the end of the message and the address that signs it.
+/// Check the same layout the review will use, including a page that fits exactly.
 #[inline(never)]
 fn fits(doc: &[catcard_ui::scroll::Line<'_>]) -> bool {
-    !catcard_ui::scroll::wrap(doc, crate::display::SCREEN_W, &crate::display::FONTS).is_full()
+    catcard_ui::scroll::ScrollView::build(
+        doc,
+        crate::display::SCREEN_W,
+        crate::display::SCREEN_H,
+        crate::display::FONTS,
+    )
+    .whole()
 }
 
 // ---- typed data (EIP-712) --------------------------------------------------------------
@@ -790,7 +794,7 @@ fn pages(
     sheet: &Sheet,
     head: &str,
     total: usize,
-    show: &mut dyn FnMut(&[catcard_ui::scroll::Line<'_>]) -> bool,
+    show: &mut dyn FnMut(&[catcard_ui::scroll::Line<'_>], bool) -> bool,
 ) -> Result<Option<usize>, &'static str> {
     use catcard_ui::scroll::Line;
     use core::fmt::Write as _;
@@ -817,7 +821,8 @@ fn pages(
             let room = spans[end..next].iter().all(|span| {
                 let text = sheet.row(*span);
                 let line = if span.label {
-                    Line::body(text).small()
+                    // Nested field names can be wider than the panel.
+                    Line::body(text).small().wrapped()
                 } else {
                     Line::body(text).wrapped()
                 };
@@ -833,7 +838,7 @@ fn pages(
             return Err("too long to show here");
         }
         at = end;
-        if !show(&doc) {
+        if !show(&doc, at == spans.len()) {
             return Ok(None);
         }
     }
@@ -888,19 +893,20 @@ pub(crate) fn host_sign_typed(
 
     // Once to count the pages and find out whether it can be shown at all, so nobody
     // reads three pages of something the fourth cannot hold; then for the person.
-    let total = match pages(&sheet, HEAD, 0, &mut |_| true) {
+    let total = match pages(&sheet, HEAD, 0, &mut |_, _| true) {
         Ok(Some(total)) => total,
         Ok(None) => return Err(Outcome::Declined),
         Err(why) => return Err(refuse(ui, HEAD, why)),
     };
-    let shown = pages(&sheet, HEAD, total, &mut |doc| {
+    let shown = pages(&sheet, HEAD, total, &mut |doc, last| {
         let mut view = ScrollView::build(
             doc,
             crate::display::SCREEN_W,
             crate::display::SCREEN_H,
             crate::display::FONTS,
         );
-        crate::menu::scroll_choice(ui, &mut view)
+        let action = if last { "sign" } else { "next page" };
+        crate::menu::scroll_choice_with_hint(ui, &mut view, action)
     });
     match shown {
         Ok(Some(_)) => {}

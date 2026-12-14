@@ -126,6 +126,21 @@ there too; what the mk3 lacks is what its hardware lacks -- `Virtual Disk` and `
 Sharing` under Hardware On/Off, `NFC Push Tx`, `Kill key` / `MicroSD 2FA` (the fast wipe,
 callgate 23, is mk4+), `Chains` only in a multichain build, and `Debug → Settings to SD`.
 
+### PSBT fees and review pages
+
+For a payment, **Max network fee** compares the fee with the amount sent after
+subtracting change. For a consolidation that sends nothing outside the wallet,
+it uses the total input value. A 1,000 sat fee on 100,000 sat of inputs returned
+as 99,000 sat of change is 1%.
+
+The review shows whole percentages rounded down. The warning and cap use the
+exact ratio. A fee just over 5% shows `(5%) HIGH`, and a fee just over 10% exceeds
+the default cap. **No cap** keeps the warning. If a foreign input cannot be priced,
+the screen says `Fee UNKNOWN` and the percentage cap cannot be checked.
+
+Confirm scrolls to the bottom of a page, then advances to the next page.
+Only the last page offers **sign**. Cancel on any page declines the entire request.
+
 ## Utils (stock: Advanced/Tools)
 
 | Ours | Stock | |
