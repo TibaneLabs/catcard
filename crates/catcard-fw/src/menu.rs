@@ -6876,18 +6876,14 @@ fn export_into<D: catcard_sd::fat::SectorDriver>(
         )?;
     }
 
-    // Both files are new. A collision at creation must never reopen an old file.
-    let mut write_new = |path: &str, bytes: &[u8]| {
-        let mut file = vol.create_file(path).map_err(|_| "could not create file")?;
-        file.write_all(vol, bytes).map_err(|_| "write failed")?;
-        file.flush(vol).map_err(|_| "flush failed")
-    };
-    write_new(&name, body)?;
-    if let Some(sig_name) = signature {
-        write_new(&sig_name, armoured.as_bytes())?;
-    }
-
-    vol.flush().map_err(|_| "flush failed")?;
+    let sidecar = signature.as_deref().map(|path| (path, armoured.as_bytes()));
+    vol.write_export(&name, body, sidecar)
+        .map_err(|err| match err {
+            catcard_sd::ExportError::Create => "could not create file",
+            catcard_sd::ExportError::Write => "write failed",
+            catcard_sd::ExportError::Flush => "flush failed",
+            catcard_sd::ExportError::Cleanup => "check partial files",
+        })?;
     Ok(name)
 }
 

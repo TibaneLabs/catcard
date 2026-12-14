@@ -784,6 +784,16 @@ pub enum MountError {
     NoFilesystem,
 }
 
+/// The operation that failed during [`AnyVolume::write_export`].
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum ExportError {
+    Create,
+    Write,
+    Flush,
+    /// An attempt to remove a new file or flush the removal failed.
+    Cleanup,
+}
+
 /// A mounted volume, FAT or exFAT, behind one small API.
 ///
 /// The two `fstool` backends have parallel but distinct types and no shared no-alloc trait
@@ -875,6 +885,47 @@ impl<D: fat::SectorDriver, const S: usize> AnyVolume<D, S> {
             AnyVolume::Fat(v) => v.create_file(path).map(AnyFile::Fat).map_err(|_| ()),
             AnyVolume::Exfat(v) => v.create_file(path).map(AnyFile::Exfat).map_err(|_| ()),
         }
+    }
+
+    /// Write a complete in-memory export, flushing its optional signature before
+    /// creating the body. Only files we successfully created can be rolled back.
+    /// Neither backend offers atomic publication of the pair across power loss.
+    pub fn write_export(
+        &mut self,
+        path: &str,
+        body: &[u8],
+        signature: Option<(&str, &[u8])>,
+    ) -> Result<(), ExportError> {
+        if let Some((name, bytes)) = signature {
+            self.write_new(name, bytes)?;
+        }
+        let result = self.write_new(path, body);
+        // Keep the signature for verification if removing the body failed.
+        if let Err(ExportError::Create | ExportError::Write | ExportError::Flush) = result
+            && let Some((name, _)) = signature
+        {
+            self.discard_new(name)?;
+        }
+        result
+    }
+
+    fn write_new(&mut self, path: &str, bytes: &[u8]) -> Result<(), ExportError> {
+        let mut file = self.create_file(path).map_err(|_| ExportError::Create)?;
+        let write = file.write_all(self, bytes).map_err(|_| ExportError::Write);
+        // Even a failed write can have allocated clusters. Record that chain
+        // for remove_file to reclaim. Both file backends also flush the volume.
+        let flush = file.flush(self).map_err(|_| ExportError::Flush);
+        let result = write.and(flush);
+        if result.is_err() {
+            self.discard_new(path)?;
+        }
+        result
+    }
+
+    fn discard_new(&mut self, path: &str) -> Result<(), ExportError> {
+        self.remove_file(path)
+            .and_then(|_| self.flush())
+            .map_err(|_| ExportError::Cleanup)
     }
 
     /// Open an existing file for reading.

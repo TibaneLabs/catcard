@@ -261,7 +261,7 @@ fn chs(lba: u64, out: &mut [u8]) {
 mod tests {
     extern crate std;
     use super::*;
-    use crate::AnyVolume;
+    use crate::{AnyVolume, ExportError};
     use std::collections::BTreeMap;
     use std::rc::Rc;
     use std::vec;
@@ -273,15 +273,26 @@ mod tests {
     #[derive(Clone)]
     struct Mem {
         store: Rc<std::cell::RefCell<BTreeMap<u64, [u8; BLOCK_LEN]>>>,
-        fail_next_read: Rc<std::cell::Cell<bool>>,
+        fault: Rc<std::cell::Cell<Option<Fault>>>,
         sectors: u64,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Fault {
+        Read,
+        /// Fail a sector of export data, leaving filesystem metadata alone.
+        Data(u8),
+        /// Fail the nth device flush.
+        Flush(usize),
+        DisconnectAfterFlush,
+        Offline,
     }
 
     impl Mem {
         fn new(sectors: u64) -> Self {
             Self {
                 store: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
-                fail_next_read: Rc::new(std::cell::Cell::new(false)),
+                fault: Rc::new(std::cell::Cell::new(None)),
                 sectors,
             }
         }
@@ -291,6 +302,22 @@ mod tests {
                 .get(&lba)
                 .copied()
                 .unwrap_or([0; BLOCK_LEN])
+        }
+        fn mount(&self) -> AnyVolume<Self, BLOCK_LEN> {
+            AnyVolume::mount_with(|| Ok(self.clone())).unwrap()
+        }
+        fn free(&self) -> u32 {
+            match self.mount() {
+                AnyVolume::Fat(mut v) => v.free_clusters().unwrap(),
+                AnyVolume::Exfat(mut v) => v.free_clusters().unwrap(),
+            }
+        }
+        fn contents(&self, path: &str) -> Vec<u8> {
+            let mut vol = self.mount();
+            let mut file = vol.open_file(path).unwrap();
+            let mut buf = vec![0; file.len() as usize];
+            assert_eq!(file.read(&mut vol, &mut buf), Ok(buf.len()));
+            buf
         }
     }
 
@@ -303,7 +330,11 @@ mod tests {
             self.sectors
         }
         fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
-            if self.fail_next_read.replace(false) {
+            if self.fault.get() == Some(Fault::Offline) {
+                return Err(());
+            }
+            if self.fault.get() == Some(Fault::Read) {
+                self.fault.set(None);
                 return Err(());
             }
             let store = self.store.borrow();
@@ -317,11 +348,33 @@ mod tests {
             Ok(())
         }
         fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), ()> {
+            if self.fault.get() == Some(Fault::Offline) {
+                return Err(());
+            }
             let mut store = self.store.borrow_mut();
             for (i, chunk) in buf.chunks(BLOCK_LEN).enumerate() {
+                if let Some(Fault::Data(marker)) = self.fault.get()
+                    && chunk == [marker; BLOCK_LEN]
+                {
+                    self.fault.set(None);
+                    return Err(());
+                }
                 let mut s = [0u8; BLOCK_LEN];
                 s[..chunk.len()].copy_from_slice(chunk);
                 store.insert(lba + i as u64, s);
+            }
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<(), ()> {
+            match self.fault.get() {
+                Some(Fault::DisconnectAfterFlush) => self.fault.set(Some(Fault::Offline)),
+                Some(Fault::Offline) => return Err(()),
+                Some(Fault::Flush(1)) => {
+                    self.fault.set(None);
+                    return Err(());
+                }
+                Some(Fault::Flush(n)) => self.fault.set(Some(Fault::Flush(n - 1))),
+                _ => (),
             }
             Ok(())
         }
@@ -411,7 +464,7 @@ mod tests {
                 vol.flush().unwrap();
             }
             let mut vol = mount();
-            mem.fail_next_read.set(true);
+            mem.fault.set(Some(Fault::Read));
             assert_eq!(vol.exists("/wallet.sig"), Err(()));
             assert_eq!(vol.exists("/wallet.sig"), Ok(true));
             assert!(vol.create_file("/wallet.sig").is_err());
@@ -420,6 +473,114 @@ mod tests {
             assert_eq!(original.read(&mut vol, &mut buf), Ok(8));
             assert_eq!(&buf, b"original");
         }
+    }
+
+    const VDISK_BYTES: u64 = 2 * 1024 * 1024;
+
+    fn export_volume(bytes: u64) -> Mem {
+        let mem = Mem::new(bytes / BLOCK_LEN as u64);
+        if bytes == VDISK_BYTES {
+            let opts = fat::FormatOpts {
+                volume_id: 0x0CA7_D15C,
+                label: *b"CATCARD VD ",
+                ..Default::default()
+            };
+            fat::Volume::<Mem, BLOCK_LEN>::format(mem.clone(), &opts).expect("format vdisk");
+        } else {
+            format(mem.clone(), 1, "CATCARD").unwrap();
+        }
+        mem
+    }
+
+    const BODY: &str = "/wallet-export.json";
+    const SIG: &str = "/wallet-export.sig";
+    const EXPORT_SIZES: [u64; 4] = [VDISK_BYTES, 64 * 1024 * 1024, 4 * GIB, 128 * GIB];
+
+    #[test]
+    fn failed_exports_release_both_names_and_space_after_remount() {
+        let mut body = [b'B'; BLOCK_LEN * 3];
+        body[..BLOCK_LEN].fill(b'A');
+        let sig = [b'S'; BLOCK_LEN];
+        for bytes in EXPORT_SIZES {
+            let mem = export_volume(bytes);
+            mem.mount().write_export("/old", b"original", None).unwrap();
+            let free = mem.free();
+            for (fault, err) in [
+                (Fault::Read, ExportError::Create),
+                (Fault::Data(b'S'), ExportError::Write),
+                (Fault::Flush(1), ExportError::Flush),
+                (Fault::Data(b'B'), ExportError::Write),
+                (Fault::Flush(2), ExportError::Flush),
+            ] {
+                let mut vol = mem.mount();
+                mem.fault.set(Some(fault));
+                assert_eq!(vol.write_export(BODY, &body, Some((SIG, &sig))), Err(err));
+                assert_eq!(mem.fault.get(), None);
+                assert_eq!(mem.mount().exists(BODY), Ok(false));
+                assert_eq!(mem.mount().exists(SIG), Ok(false));
+                assert_eq!(mem.contents("/old"), b"original");
+                assert_eq!(mem.free(), free, "leak on {bytes} bytes after {fault:?}");
+            }
+            mem.mount()
+                .write_export(BODY, &body, Some((SIG, &sig)))
+                .unwrap();
+            assert_eq!(mem.contents(SIG), sig);
+            assert_eq!(mem.contents(BODY), body);
+        }
+    }
+
+    #[test]
+    fn losing_the_card_after_the_first_flush_leaves_only_the_signature() {
+        for bytes in EXPORT_SIZES {
+            let mem = export_volume(bytes);
+            mem.fault.set(Some(Fault::DisconnectAfterFlush));
+            assert_eq!(
+                mem.mount().write_export(BODY, b"body", Some((SIG, b"sig"))),
+                Err(ExportError::Cleanup)
+            );
+            assert_eq!(mem.fault.take(), Some(Fault::Offline));
+            assert_eq!(mem.contents(SIG), b"sig");
+            assert_eq!(mem.mount().exists(BODY), Ok(false));
+        }
+    }
+
+    #[test]
+    fn only_new_files_are_rolled_back_on_a_late_collision() {
+        for bytes in EXPORT_SIZES {
+            let mem = export_volume(bytes);
+            mem.mount().write_export(BODY, b"original", None).unwrap();
+            let signed = || mem.mount().write_export(BODY, b"new", Some((SIG, b"sig")));
+            // A body collision after signature publication removes only the signature.
+            assert_eq!(signed(), Err(ExportError::Create));
+            assert_eq!(mem.mount().exists(SIG), Ok(false));
+            // First flush publishes the signature. Second flush commits its removal.
+            mem.fault.set(Some(Fault::Flush(2)));
+            assert_eq!(signed(), Err(ExportError::Cleanup));
+            assert_eq!(mem.contents(BODY), b"original");
+            mem.mount().write_export(SIG, b"existing", None).unwrap();
+            assert_eq!(
+                mem.mount()
+                    .write_export("/other", b"new", Some((SIG, b"sig"))),
+                Err(ExportError::Create)
+            );
+            assert_eq!(mem.mount().exists("/other"), Ok(false));
+            assert_eq!(mem.contents(SIG), b"existing");
+        }
+    }
+
+    #[test]
+    fn a_full_virtual_disk_does_not_keep_a_partial_export() {
+        let mem = export_volume(VDISK_BYTES);
+        let free = mem.free();
+        let oversized = vec![1; VDISK_BYTES as usize];
+        assert_eq!(
+            mem.mount()
+                .write_export(BODY, &oversized, Some((SIG, b"sig"))),
+            Err(ExportError::Write)
+        );
+        assert_eq!(mem.mount().exists(BODY), Ok(false));
+        assert_eq!(mem.mount().exists(SIG), Ok(false));
+        assert_eq!(mem.free(), free);
     }
 
     /// The Virtual Disk's format path: an empty FAT volume laid down over the whole
@@ -431,14 +592,7 @@ mod tests {
     /// `AnyVolume::mount_with`.
     #[test]
     fn a_two_mib_superfloppy_formats_and_mounts_empty() {
-        const VDISK_BYTES: u64 = 2 * 1024 * 1024;
-        let mem = Mem::new(VDISK_BYTES / BLOCK_LEN as u64);
-        let opts = fat::FormatOpts {
-            volume_id: 0x0CA7_D15C,
-            label: *b"CATCARD VD ",
-            ..Default::default()
-        };
-        fat::Volume::<Mem, BLOCK_LEN>::format(mem.clone(), &opts).expect("format vdisk");
+        let mem = export_volume(VDISK_BYTES);
 
         // Sector 0 is a boot sector (no MBR), so mount_auto mounts the whole device.
         let mut vol =
