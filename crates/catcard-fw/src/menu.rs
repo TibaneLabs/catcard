@@ -6809,16 +6809,15 @@ fn write_export(
 
 /// The longest export filename, with room for a collision number.
 pub(crate) const EXPORT_NAME_MAX: usize = 40;
+type ExportName = heapless::String<EXPORT_NAME_MAX>;
 
 /// Write an export and, when there is a key for it, its detached signature.
 ///
 /// Returns the name actually used, which is not always the one asked for.
 ///
-/// **Nothing is overwritten.** If `path` is taken the file goes to `base-2.ext`, then
-/// `base-3.ext` and so on. Stock does this and it matters more here than it looks: two
-/// exports of the same wallet at different accounts, or of two different wallets, land on
-/// the same filename, and silently replacing the first one destroys a file someone may
-/// have been about to use.
+/// **Nothing is overwritten.** If `path` or its requested signature is taken, the file
+/// goes to `base-2.ext`, then `base-3.ext` and so on. Two wallets or two accounts
+/// can ask for the same filename. The second export must leave the first one intact.
 ///
 /// Source: hw-reference/wallet-export-formats.md §"Filenames, output channels, and
 /// signing" [C] -- including that the first collision yields `-2`, not `-1`.
@@ -6861,16 +6860,13 @@ fn export_into<D: catcard_sd::fat::SectorDriver>(
     body: &[u8],
     signer: Option<Signer>,
 ) -> Result<heapless::String<EXPORT_NAME_MAX>, &'static str> {
-    let name = unused_name(vol, path)?;
-
-    write_into(vol, &name, body)?;
+    let (name, signature) = unused_name(vol, path, signer.is_some())?;
 
     // The signature covers the name that was actually used, so it is built here rather
     // than by the caller: the caller does not know yet what the file will be called.
+    let mut armoured: heapless::String<{ crate::export::MAX_SIG_LEN }> = heapless::String::new();
     if let Some(signer) = signer {
-        let basename = name.strip_prefix('/').unwrap_or(&name);
-        let mut armoured: heapless::String<{ crate::export::MAX_SIG_LEN }> =
-            heapless::String::new();
+        let basename = name.rsplit('/').next().unwrap_or(&name);
         crate::export::signature_file(
             &signer.master,
             &signer.signing,
@@ -6878,17 +6874,25 @@ fn export_into<D: catcard_sd::fat::SectorDriver>(
             basename,
             &mut armoured,
         )?;
-        let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
-        let mut sig_name: heapless::String<EXPORT_NAME_MAX> = heapless::String::new();
-        write!(sig_name, "{stem}.sig").map_err(|_| "name too long")?;
-        write_into(vol, &sig_name, armoured.as_bytes())?;
+    }
+
+    // Both files are new. A collision at creation must never reopen an old file.
+    let mut write_new = |path: &str, bytes: &[u8]| {
+        let mut file = vol.create_file(path).map_err(|_| "could not create file")?;
+        file.write_all(vol, bytes).map_err(|_| "write failed")?;
+        file.flush(vol).map_err(|_| "flush failed")
+    };
+    write_new(&name, body)?;
+    if let Some(sig_name) = signature {
+        write_new(&sig_name, armoured.as_bytes())?;
     }
 
     vol.flush().map_err(|_| "flush failed")?;
     Ok(name)
 }
 
-/// The first name of this shape that nothing on the volume is using.
+/// Pick the body and, when requested, its signature together. Only an explicit
+/// negative lookup means a name is available.
 ///
 /// `base.ext`, then `base-2.ext`, `base-3.ext`. Bounded, because an unbounded search on
 /// a card with a corrupt directory would spin forever, and a hundred files under one
@@ -6896,21 +6900,36 @@ fn export_into<D: catcard_sd::fat::SectorDriver>(
 fn unused_name<D: catcard_sd::fat::SectorDriver>(
     vol: &mut catcard_sd::AnyVolume<D, 512>,
     path: &str,
-) -> Result<heapless::String<EXPORT_NAME_MAX>, &'static str> {
-    let (stem, ext) = match path.rsplit_once('.') {
-        Some((stem, ext)) => (stem, ext),
-        None => (path, ""),
-    };
-    let mut name: heapless::String<EXPORT_NAME_MAX> = heapless::String::new();
-    name.push_str(path).map_err(|_| "name too long")?;
-    for n in 2..100 {
-        if vol.open_file(&name).is_err() {
-            return Ok(name);
+    signed: bool,
+) -> Result<(ExportName, Option<ExportName>), &'static str> {
+    let (stem, ext) = path
+        .rsplit_once('.')
+        .filter(|(_, ext)| !ext.contains('/'))
+        .unwrap_or((path, ""));
+    if signed && ext.eq_ignore_ascii_case("sig") {
+        return Err("same name as signature");
+    }
+    let mut taken = |name: &str| vol.exists(name).map_err(|_| "name lookup failed");
+    for n in 1..100 {
+        let mut name = ExportName::new();
+        name.push_str(stem).map_err(|_| "name too long")?;
+        if n > 1 {
+            write!(name, "-{n}").map_err(|_| "name too long")?;
         }
-        name.clear();
-        write!(name, "{stem}-{n}").map_err(|_| "name too long")?;
+        let stem_len = name.len();
         if !ext.is_empty() {
             write!(name, ".{ext}").map_err(|_| "name too long")?;
+        }
+        if taken(&name)? {
+            continue;
+        }
+        if !signed {
+            return Ok((name, None));
+        }
+        let mut sig = ExportName::new();
+        write!(sig, "{}.sig", &name[..stem_len]).map_err(|_| "name too long")?;
+        if !taken(&sig)? {
+            return Ok((name, Some(sig)));
         }
     }
     Err("too many of those already")

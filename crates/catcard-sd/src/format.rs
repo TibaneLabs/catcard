@@ -273,6 +273,7 @@ mod tests {
     #[derive(Clone)]
     struct Mem {
         store: Rc<std::cell::RefCell<BTreeMap<u64, [u8; BLOCK_LEN]>>>,
+        fail_next_read: Rc<std::cell::Cell<bool>>,
         sectors: u64,
     }
 
@@ -280,6 +281,7 @@ mod tests {
         fn new(sectors: u64) -> Self {
             Self {
                 store: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
+                fail_next_read: Rc::new(std::cell::Cell::new(false)),
                 sectors,
             }
         }
@@ -301,6 +303,9 @@ mod tests {
             self.sectors
         }
         fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+            if self.fail_next_read.replace(false) {
+                return Err(());
+            }
             let store = self.store.borrow();
             for (i, chunk) in buf.chunks_mut(BLOCK_LEN).enumerate() {
                 let s = store
@@ -389,6 +394,32 @@ mod tests {
     fn formats_exfat_for_an_sdxc_card() {
         // 128 GiB.
         round_trip(128 * GIB / BLOCK_LEN as u64, FsKind::Exfat);
+    }
+
+    #[test]
+    fn a_failed_lookup_does_not_free_an_export_name() {
+        for bytes in [64 * 1024 * 1024, 128 * GIB] {
+            let mem = Mem::new(bytes / BLOCK_LEN as u64);
+            format(mem.clone(), 1, "CATCARD").unwrap();
+            let mount = || AnyVolume::<Mem, 512>::mount_with(|| Ok(mem.clone())).unwrap();
+            {
+                let mut vol = mount();
+                assert_eq!(vol.exists("/wallet.sig"), Ok(false));
+                let mut file = vol.create_file("/wallet.sig").unwrap();
+                file.write_all(&mut vol, b"original").unwrap();
+                file.flush(&mut vol).unwrap();
+                vol.flush().unwrap();
+            }
+            let mut vol = mount();
+            mem.fail_next_read.set(true);
+            assert_eq!(vol.exists("/wallet.sig"), Err(()));
+            assert_eq!(vol.exists("/wallet.sig"), Ok(true));
+            assert!(vol.create_file("/wallet.sig").is_err());
+            let mut original = vol.open_file("/wallet.sig").unwrap();
+            let mut buf = [0; 8];
+            assert_eq!(original.read(&mut vol, &mut buf), Ok(8));
+            assert_eq!(&buf, b"original");
+        }
     }
 
     /// The Virtual Disk's format path: an empty FAT volume laid down over the whole

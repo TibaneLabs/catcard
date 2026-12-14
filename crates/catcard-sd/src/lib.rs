@@ -860,6 +860,23 @@ impl<D: fat::SectorDriver, const S: usize> AnyVolume<D, S> {
         }
     }
 
+    /// Whether a file or directory occupies this path. A failed lookup is an error.
+    pub fn exists(&mut self, path: &str) -> Result<bool, ()> {
+        match self {
+            AnyVolume::Fat(v) => v.exists(path).map_err(|_| ()),
+            AnyVolume::Exfat(v) => v.exists(path).map_err(|_| ()),
+        }
+    }
+
+    /// Create a new file, refusing an existing entry even if a previous lookup
+    /// found the name free.
+    pub fn create_file(&mut self, path: &str) -> Result<AnyFile, ()> {
+        match self {
+            AnyVolume::Fat(v) => v.create_file(path).map(AnyFile::Fat).map_err(|_| ()),
+            AnyVolume::Exfat(v) => v.create_file(path).map(AnyFile::Exfat).map_err(|_| ()),
+        }
+    }
+
     /// Open an existing file for reading.
     pub fn open_file(&mut self, path: &str) -> Result<AnyFile, ()> {
         match self {
