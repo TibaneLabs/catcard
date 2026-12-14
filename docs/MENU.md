@@ -167,6 +167,24 @@ Only the last page offers **sign**. Cancel on any page declines the entire reque
 `Upgrade Firmware` has no icon, so on the Q1 it is the one cell that shows its name
 alone — and, as the seventh entry, it is alone on the grid's second page.
 
+### Recovering an interrupted wallet export
+
+For a signed export to SD or the Virtual Disk, CatCard prepares both files in memory.
+It writes and flushes the `.sig` before creating the file it names. If either name is
+taken, CatCard tries a numbered pair such as `wallet-2.json` and `wallet-2.sig`.
+
+On a write error CatCard tries to remove the files it just created. If cleanup fails,
+the screen says `check partial files`. A card removed mid-write or a power loss can
+leave a lone signature, an incomplete file or filesystem damage. FAT and exFAT cannot
+commit this pair atomically. The Virtual Disk loses everything on power-off.
+
+Keep the pair together under the original names. Choose `Sign` → `Verify`, select
+the storage and open `Export sidecar .sig`. Use the export only if the result is
+`All good`, the expected file is listed as `OK` and you recognise the signing address.
+If either file is missing or a check fails, export again to working storage. Remove
+only copies you know are incomplete, using `Utils` → `Browse files`. Some exports
+are unsigned by design. Repeat an interrupted unsigned export before using it.
+
 ## Help on the Q1
 
 The mono boards keep stock's shape: a `Help` row on the main menu (blank or not), Settings
