@@ -536,9 +536,7 @@ impl FeeCap {
 
     /// The percentage to compare a transaction's fee against.
     ///
-    /// [`FeeCap::None`] gives `u32::MAX`, which no fee percentage can exceed: the check
-    /// stays in place and simply never fires, rather than being skipped somewhere that
-    /// would then have to remember to skip it.
+    /// [`FeeCap::None`] gives `u32::MAX`, the wallet policy's sentinel for no cap.
     pub const fn percent_limit(self) -> u32 {
         match self {
             FeeCap::Percent(p) => p,

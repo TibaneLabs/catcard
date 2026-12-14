@@ -472,6 +472,31 @@ fn a_fee_above_the_cap_is_refused_and_the_cap_is_configurable() {
     assert_eq!(s.fee_percent, 25);
 }
 
+#[test]
+fn disabling_the_cap_still_warns_when_the_percentage_exceeds_u32() {
+    let mut buf = vec![0u8; 8192];
+    let n = build(
+        &[ours_spend(50_000_001)],
+        &[Pay {
+            phrase: STRANGER,
+            steps: RECEIVE,
+            amount: 1,
+            claim_ours: false,
+        }],
+        &mut buf,
+    );
+    let psbt = Psbt::parse(&buf[..n]).unwrap();
+    let policy = Policy {
+        max_fee_percent: u32::MAX,
+        ..Policy::default()
+    };
+    let s = summarise(&psbt, &owner(&master_of(OURS), &[]), &policy, &kw()).unwrap();
+    assert_eq!(
+        (s.fee, s.fee_percent, s.fee_warn),
+        (50_000_000, u32::MAX, true)
+    );
+}
+
 /// The cap is "more than 10%", and a fee a hair under 11% is more than 10%. Comparing a
 /// percentage rounded down let it through as "10", and hid the warning up to just under
 /// 6% the same way.

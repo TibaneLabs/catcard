@@ -45,7 +45,8 @@ pub const SIGHASH_ALL: u32 = 0x01;
 /// The limits a transaction has to pass.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct Policy {
-    /// Refuse when the fee is more than this percentage of the amount sent.
+    /// Refuse above this percentage of the amount sent (inputs for a consolidation).
+    /// A limit of `u32::MAX` disables the cap while keeping the warning.
     pub max_fee_percent: u32,
     /// Warn above this percentage.
     pub warn_fee_percent: u32,
@@ -705,7 +706,9 @@ pub fn summarise(
         };
         // The cap is on the share itself, not on the whole percent above, which is
         // rounded down: 10.99% is more than 10%, and was let through as "10".
-        if share_above(fee, fee_base, policy.max_fee_percent) {
+        // FeeCap::None uses u32::MAX. The exact ratio can exceed even that sentinel.
+        if policy.max_fee_percent != u32::MAX && share_above(fee, fee_base, policy.max_fee_percent)
+        {
             return Err(Refusal::FeeTooHigh {
                 // Rounded up, so the refusal never names a figure inside the cap.
                 percent: u32::try_from(fee.saturating_mul(100).div_ceil(fee_base))
