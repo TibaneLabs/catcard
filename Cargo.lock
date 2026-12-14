@@ -369,7 +369,6 @@ dependencies = [
 name = "catcard-ui"
 version = "7.0.0"
 dependencies = [
- "catcard-board",
  "catcard-entropy",
  "compcol 0.8.0",
  "heapless",

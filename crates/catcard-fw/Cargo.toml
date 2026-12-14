@@ -79,6 +79,7 @@ board-mk5 = ["catcard-board/board-mk5", "catcard-hal/board-mk5"]
 board-q1 = [
     "catcard-board/board-q1",
     "catcard-hal/board-q1",
+    "dep:catcard-qr",
     # The only panel that can draw them.
     "catcard-ui/colour-marks",
     # And the only one that can show a photograph: the others are 128x64 and two
@@ -113,7 +114,7 @@ catcard-kernel.workspace = true
 catcard-pin = { workspace = true, default-features = false }
 catcard-upgrade = { workspace = true, default-features = false }
 catcard-usb = { workspace = true, default-features = false }
-catcard-qr = { workspace = true, default-features = false }
+catcard-qr = { workspace = true, optional = true }
 catcard-sd.workspace = true
 catcard-flash = { workspace = true, default-features = false }
 catcard-log.workspace = true

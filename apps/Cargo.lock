@@ -54,10 +54,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "catcard-board"
-version = "7.0.0"
-
-[[package]]
 name = "catcard-entropy"
 version = "7.0.0"
 dependencies = [
@@ -69,7 +65,6 @@ dependencies = [
 name = "catcard-ui"
 version = "7.0.0"
 dependencies = [
- "catcard-board",
  "catcard-entropy",
  "compcol",
  "heapless",

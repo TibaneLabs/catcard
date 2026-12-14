@@ -129,7 +129,6 @@ catcard-ui = { path = "crates/catcard-ui" }
 # --- embedded ---
 cortex-m = { version = "0.7.7", features = ["inline-asm"] }
 cortex-m-rt = "0.7.6"
-critical-section = "1.2.0"
 # `zeroize`: an in-place wipe of a `String` or `Vec`'s whole buffer, for the passphrase
 # and text-entry fields. Without it the only wipe is of a moved-out copy.
 heapless = { version = "0.9.3", features = ["zeroize"] }
@@ -175,9 +174,6 @@ zeroize = { version = "1.9.0", default-features = false }
 # moving the document's tail once, rather than re-rendering the object around it.
 emjson = { version = "0.1.1", default-features = false }
 
-# --- shared ---
-bitflags = { version = "2.13.1", default-features = false }
-
 # --- barcodes: QR for showing an address to a watch-only wallet ---
 # `#![no_std]`, `forbid(unsafe_code)`, MIT. Only the heap-free half is taken: the
 # `encode_into` encoders write a module grid into buffers the caller owns, so the
@@ -196,7 +192,6 @@ outscript = { version = "0.2.4", default-features = false, features = ["bitcoin"
 anyhow = "1.0.104"
 clap = { version = "4.6.5", features = ["derive"] }
 hex = "0.4.3"
-object = "0.40.0"
 
 [profile.release]
 codegen-units = 1
