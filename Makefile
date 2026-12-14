@@ -146,7 +146,7 @@ export RUSTFLAGS := -D warnings
 # cache key even if it has unwrapped dependencies in this target directory.
 ifneq ($(SHIP),)
   export RUSTC_WRAPPER := $(CURDIR)/tools/arm_rustc.py
-  export RUSTFLAGS += --cfg catcard_repro_v1
+  export RUSTFLAGS += --cfg catcard_repro_v2
 endif
 
 lint:

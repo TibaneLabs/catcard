@@ -59,10 +59,11 @@ the person who ran the compiler. The pieces already in place:
 
 ### Comparing Linux and macOS
 
-The **Compare Linux and macOS firmware** job rebuilds the mk3 multichain
-image without games on macOS arm64. It prints both SHA-256 hashes and fails
-if any byte differs from the Linux x86_64 DFU. This samples one configuration
-per push. Verify other release images separately.
+The **Compare Linux and macOS firmware** job rebuilds three multichain
+images on macOS arm64. It checks the mk3 without games and the mk4/mk5 and
+Q1 with games, including the compressed apps. It prints both SHA-256 hashes
+and fails if any byte differs from the Linux x86_64 DFU. Verify the other
+release images separately.
 
 Cargo includes the build host in some crate identifiers, even for ARM code.
 Those identifiers affect symbol names and the order of code in flash. At
@@ -72,9 +73,12 @@ Changing only the host triple reported to Cargo reproduced the difference.
 For shipped builds [the compiler wrapper](../tools/arm_rustc.py) replaces
 Cargo's `-C metadata` value on ARM crates using the package name, version,
 crate name, type and enabled features. It leaves build scripts, host tools,
-dependency paths and output filenames alone. The locked graph must have
+dependency paths and output filenames alone. It also maps the checkout,
+Cargo home and Rust toolchain paths to `/catcard`, `/cargo` and `/rust`.
+This keeps source locations in the bundled apps' panic messages identical
+across checkouts and machines. The locked graph must have
 unique package names and versions across sources. If changing the wrapper,
-bump the `catcard_repro_v1` cache marker in the Makefile and both workflows
+bump the `catcard_repro_v2` cache marker in the Makefile and both workflows
 or start with fresh Cargo targets.
 
 To compare a checkout to its mk3 CI artifact, use Python 3, rustup and make.
@@ -95,7 +99,7 @@ running Cargo in either workspace.
 
 ```sh
 export RUSTC_WRAPPER="$PWD/tools/arm_rustc.py"
-export RUSTFLAGS="-D warnings --cfg catcard_repro_v1"
+export RUSTFLAGS="-D warnings --cfg catcard_repro_v2"
 ```
 
 For historical tags, use the toolchain and build instructions from that tag.

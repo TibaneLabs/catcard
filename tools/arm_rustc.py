@@ -3,13 +3,24 @@
 
 import hashlib
 import os
+from pathlib import Path
 import sys
 
 TARGET = "thumbv7em-none-eabihf"
 
 
+def source_paths(project, cargo_home, sysroot):
+    """Give source locations embedded in app panic messages stable names."""
+    roots = [(project, "/catcard"), (cargo_home, "/cargo"), (sysroot, "/rust")]
+    # rustc uses the last matching prefix. A project can live inside CARGO_HOME.
+    return [
+        f"--remap-path-prefix={root}={label}"
+        for root, label in sorted(roots, key=lambda item: len(item[0].parts))
+    ]
+
+
 def arguments(args, env):
-    """Replace only Cargo's host-dependent crate disambiguator on ARM.
+    """Stabilize crate identifiers and embedded source paths on ARM.
 
     Build scripts and proc macros run on the host and retain their original
     identities. Cargo still controls artifact filenames and dependency paths.
@@ -34,6 +45,16 @@ def arguments(args, env):
             result[i] = "metadata=" + key
         elif arg.startswith("-Cmetadata="):
             result[i] = "-Cmetadata=" + key
+    # Cargo supplies its own toolchain binary path to rustc. On our pinned
+    # rustup toolchain this is <sysroot>/bin/cargo, even for host wrappers.
+    if "CARGO" in env:
+        result.extend(
+            source_paths(
+                Path(__file__).resolve().parents[1],
+                Path(env.get("CARGO_HOME", Path.home() / ".cargo")).resolve(),
+                Path(env["CARGO"]).resolve().parents[1],
+            )
+        )
     return result
 
 

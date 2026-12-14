@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTC_WRAPPER: ${{ github.workspace }}/tools/arm_rustc.py
-      RUSTFLAGS: -D warnings --cfg catcard_repro_v1
+      RUSTFLAGS: -D warnings --cfg catcard_repro_v2
     strategy:
       fail-fast: false
       # Every shape that ships: three boards, two chain builds, games or not. Twelve
@@ -323,6 +323,9 @@ jobs:
     name: Compare Linux and macOS firmware
     needs: firmware
     runs-on: macos-15
+    env:
+      RUSTC_WRAPPER: ${{ github.workspace }}/tools/arm_rustc.py
+      RUSTFLAGS: -D warnings --cfg catcard_repro_v2
     steps:
       - uses: actions/checkout@v6
       - name: Install the toolchain from rust-toolchain.toml
@@ -330,27 +333,43 @@ jobs:
           rustup toolchain install --profile minimal --no-self-update
           rustc -Vv
       - uses: Swatinem/rust-cache@v2
-      # Compare to the actual Linux CI artifact for this commit. The mk3 needs
-      # neither TSS nor separate apps for this configuration.
+      # Include both app layouts. Absolute source paths can survive in the
+      # compressed app bundle even when the rest of the image reproduces.
       - uses: actions/download-artifact@v7
         with:
-          name: catcard-mk3-multichain
+          pattern: catcard-*-multichain*
+          merge-multiple: true
           path: linux
-      - name: Rebuild the mk3 multichain image on Apple silicon
+      - name: Rebuild one multichain image per board family on Apple silicon
         run: |
+          set -euo pipefail
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          make mk3 SHIP=1
-          git diff --exit-code -- Cargo.lock
-      - name: Compare the entire signed DFU
+          make mk3 apps SHIP=1
+          mv out/catcard-mk3.dfu out/catcard-mk3-multichain.dfu
+          target=thumbv7em-none-eabihf
+          mono=apps/target/$target/release
+          colour=apps/target/q1/$target/release
+          rebuild() {
+            local board=$1 opt=$2 name=$3
+            shift 3
+            CARGO_PROFILE_RELEASE_OPT_LEVEL=$opt cargo build --locked --release \
+              -p catcard-fw --target "$target" --no-default-features \
+              --features "board-$board,multichain,tss,games"
+            target/release/catcard-image build "target/$target/release/catcard-fw" \
+              --board "$board" "$@" --bin "out/$name.bin" --dfu "out/$name.dfu"
+          }
+          rebuild mk5 s catcard-mk4-mk5-multichain-games \
+            --hw-compat mk4,mk5 --app games="$mono/app-games"
+          rebuild q1 z catcard-q1-multichain-games \
+            --app flappy="$mono/app-flappy" --app games="$colour/app-games"
+          git diff --exit-code -- Cargo.lock apps/Cargo.lock
+      - name: Compare the entire signed DFUs
         run: |
-          linux=linux/catcard-mk3-multichain.dfu
-          mac=out/catcard-mk3.dfu
-          shasum -a 256 "$linux" "$mac"
-          wc -c "$linux" "$mac"
-          if ! cmp "$linux" "$mac"; then
-            echo "::error::Native macOS and Linux mk3 images differ"
-            exit 1
-          fi
+          for name in mk3-multichain mk4-mk5-multichain-games q1-multichain-games; do
+            file=catcard-$name.dfu
+            shasum -a 256 "linux/$file" "out/$file"
+            cmp "linux/$file" "out/$file"
+          done
 
   cleanroom:
     name: Clean-room boundary

@@ -132,7 +132,7 @@ jobs:
           # A manual rebuild may check out a tag from before the wrapper.
           if test -x tools/arm_rustc.py; then
             echo "RUSTC_WRAPPER=$PWD/tools/arm_rustc.py" >> "$GITHUB_ENV"
-            echo "RUSTFLAGS=-D warnings --cfg catcard_repro_v1" >> "$GITHUB_ENV"
+            echo "RUSTFLAGS=-D warnings --cfg catcard_repro_v2" >> "$GITHUB_ENV"
           fi
       - uses: Swatinem/rust-cache@v2
 

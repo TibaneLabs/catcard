@@ -39,7 +39,7 @@ class ArmRustc(unittest.TestCase):
 
         a, b = ["--cfg", 'feature="a"'], ["--cfg", 'feature="b"']
         self.assertEqual(key(self.target + a + b), key(self.target + b + a))
-        self.assertEqual(key(self.target), key(self.target + ["--cfg", "catcard_repro_v1"]))
+        self.assertEqual(key(self.target), key(self.target + ["--cfg", "catcard_repro_v2"]))
         keys = {
             key(self.target), key(self.target + a), key(self.target + b),
             key(self.target, CARGO_PKG_NAME="other"),
@@ -48,6 +48,15 @@ class ArmRustc(unittest.TestCase):
             key(["other" if arg == "example" else arg for arg in self.target]),
         }
         self.assertEqual(len(keys), 7)
+
+    def test_target_source_paths_use_stable_names(self):
+        env = dict(self.env, CARGO="/local/rust-host/bin/cargo", CARGO_HOME="/local/cache")
+        args = self.target + ["-Cmetadata=host"]
+        result = arguments(args, env)
+        self.assertIn("--remap-path-prefix=/local/rust-host=/rust", result)
+        self.assertIn("--remap-path-prefix=/local/cache=/cargo", result)
+        self.assertTrue(any(arg.endswith("=/catcard") for arg in result))
+        self.assertEqual(arguments(["-vV"], env), ["-vV"])
 
 
 if __name__ == "__main__":

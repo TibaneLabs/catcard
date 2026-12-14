@@ -421,7 +421,7 @@ The mk4/mk5 image adds `--hw-compat mk4,mk5` and uses `--board mk5`; `-games` im
 
 **Comparing builds across hosts.** A macOS arm64 rebuild of `v7.0.0-alpha3`
 with Rust 1.98.1 differed from the Linux x86_64 release. Current commits pin
-the compiler and CI compares one mk3 image on those two platforms. See
+the compiler and CI compares one image per board family on those platforms. See
 [Reproducible builds](RELEASING.md#reproducible-builds) for scope and limitations.
 For older releases check the original workflow log for the compiler version.
 
