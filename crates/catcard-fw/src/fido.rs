@@ -1664,12 +1664,38 @@ fn restore_passkeys(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
     if ui.drbg.generate(&mut iv).is_err() {
         return fail(ui, "no randomness", "nothing changed");
     }
+    let mut cancelled = false;
     let result = passkey_file(&key, &iv, from.len(), &mut |to| {
+        let before = to.len();
         merged = to.merge(&from);
+        // A different credential for an existing account replaces its passkey.
+        // The merge is still in RAM here. Declining discards the whole edit.
+        if to.len() < before + merged.added {
+            let mut env = UiEnv {
+                gate,
+                login,
+                ui: &mut *ui,
+                ticket: None,
+            };
+            let q = Question::new(
+                "Replace passkeys?",
+                "The backup will overwrite passkeys for matching accounts.",
+                &["Cancel skips the whole restore."],
+                "replace",
+                "cancel",
+            );
+            if env.ask(&q, Key::Digit(7)) != Presence::Allowed {
+                cancelled = true;
+                return false;
+            }
+        }
         merged.added > 0
     });
     // Wipe the opened copy and give the settings save room for its two buffers.
     drop(block);
+    if cancelled {
+        return;
+    }
     let Ok(remaining) = result else {
         return fail(ui, "could not save", "the passkeys");
     };

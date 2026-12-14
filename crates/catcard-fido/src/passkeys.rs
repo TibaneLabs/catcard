@@ -903,6 +903,48 @@ mod tests {
         assert_eq!(m.no_room, 3);
     }
 
+    /// A different credential for the same account needs the owner's approval. The
+    /// edit can be discarded after the merge, before the file goes back to storage.
+    #[test]
+    fn replacing_a_passkey_on_restore_can_be_cancelled() {
+        let key = PasskeyKey::test(3);
+        let mut file = None;
+        let current = rec("a.com", b"1", "current");
+        with_vec(&key, &mut file, &[1; 16], |to| {
+            to.add(&current).unwrap();
+            ((), true)
+        })
+        .unwrap();
+        let original = file.clone();
+        let mut buf = vec![0u8; MAX_FILE];
+        let mut from = Passkeys::empty(&mut buf).unwrap();
+        let mut replacement = rec("a.com", b"1", "backup");
+        replacement.nonce = [42; NONCE_LEN];
+        from.add(&replacement).unwrap();
+        from.add(&rec("b.com", b"2", "other")).unwrap();
+
+        for approve in [false, true] {
+            with_vec(&key, &mut file, &[2; 16], |to| {
+                let before = to.len();
+                let merged = to.merge(&from);
+                assert_eq!(merged.added, 2);
+                assert_eq!(before + merged.added - to.len(), 1);
+                assert!(to.find(&current.rp_id_hash, &current.nonce).is_none());
+                ((), approve)
+            })
+            .unwrap();
+            if !approve {
+                assert_eq!(file, original);
+            }
+        }
+        with_vec(&key, &mut file, &[3; 16], |to| {
+            assert_eq!(to.len(), 2);
+            assert_eq!(to.merge(&from).already, 2);
+            ((), false)
+        })
+        .unwrap();
+    }
+
     /// The buffer size for a stored file counts its records right in either version.
     #[test]
     fn buffer_for_counts_both_versions() {
