@@ -20,9 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustc -Vv
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       # Drawing callgates only through crate::gatecall; waiting-screen guards held.
@@ -33,8 +34,8 @@ jobs:
       # switch is Cortex-M assembly, and cortex-m's register access does not build for a
       # host at all. The Makefile has excluded it all along and this had not, so the host
       # job failed on `invalid register r0` before reaching a single test of ours.
-      - run: cargo clippy --workspace --exclude catcard-fw --exclude catcard-kernel --all-targets
-      - run: cargo test --workspace --exclude catcard-fw --exclude catcard-kernel
+      - run: cargo clippy --locked --workspace --exclude catcard-fw --exclude catcard-kernel --all-targets
+      - run: cargo test --locked --workspace --exclude catcard-fw --exclude catcard-kernel
       # The SP 800-90B estimators behind tools/trng_assess.py, against known inputs.
       - run: python3 tools/test_trng_assess.py
       # The RngHealth report as tools/rng_report.py reads it, against the firmware's vector.
@@ -56,10 +57,10 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build timestamp from the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: thumbv7em-none-eabihf
-          components: clippy, llvm-tools
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustc -Vv
       - uses: Swatinem/rust-cache@v2
 
       # `mk4-mk5` is one image for two boards: built for mk5 and marked as accepted by
@@ -123,7 +124,7 @@ jobs:
         # No --all-targets: it adds the test harness target, which needs libtest, which
         # does not exist for a no_std thumb target.
         run: |
-          cargo clippy --release -p catcard-fw \
+          cargo clippy --locked --release -p catcard-fw \
             --target thumbv7em-none-eabihf \
             --no-default-features --features ${{ steps.shape.outputs.features }}
 
@@ -131,7 +132,7 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ steps.shape.outputs.opt }}
         run: |
-          cargo build --release -p catcard-fw \
+          cargo build --locked --release -p catcard-fw \
             --target thumbv7em-none-eabihf \
             --no-default-features --features ${{ steps.shape.outputs.features }}
 
@@ -185,25 +186,25 @@ jobs:
         if: steps.shape.outputs.apps != ''
         run: |
           cd apps
-          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --release
+          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --locked --release
           # The games draw through catcard_app::screen, so the Q1 gets its own build.
-          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --release -p app-games \
+          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --locked --release -p app-games \
             --features board-q1 --target-dir target/q1
 
       - name: Assemble, sign and verify the image
         run: |
           set -euo pipefail
           mkdir -p out
-          cargo run --release -p catcard-image -- build \
+          cargo run --locked --release -p catcard-image -- build \
             target/thumbv7em-none-eabihf/release/catcard-fw \
             --board ${{ steps.shape.outputs.package }} \
             ${{ steps.shape.outputs.compat }} ${{ steps.shape.outputs.apps }} \
             --bin out/${{ steps.shape.outputs.name }}.bin \
             --dfu out/${{ steps.shape.outputs.name }}.dfu
-          cargo run --release -p catcard-image -- verify \
+          cargo run --locked --release -p catcard-image -- verify \
             out/${{ steps.shape.outputs.name }}.bin \
             --board ${{ steps.shape.outputs.package }}
-          cargo run --release -p catcard-image -- info \
+          cargo run --locked --release -p catcard-image -- info \
             out/${{ steps.shape.outputs.name }}.dfu
 
       # Signed with the published developer key, so these boot with a red genuine light
@@ -226,9 +227,10 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build timestamp from the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustc -Vv
       - uses: Swatinem/rust-cache@v2
 
       # A Bitcoin-only firmware is a product, not a configuration nobody builds. The code
@@ -244,11 +246,11 @@ jobs:
           fi
       - name: Test
         run: |
-          cargo test -p catcard-wallet \
+          cargo test --locked -p catcard-wallet \
             --no-default-features --features ${{ steps.shape.outputs.features }}
       - name: Clippy
         run: |
-          cargo clippy -p catcard-wallet --all-targets \
+          cargo clippy --locked -p catcard-wallet --all-targets \
             --no-default-features --features ${{ steps.shape.outputs.features }}
 
   reproducible:
@@ -258,9 +260,10 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build timestamp from the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: thumbv7em-none-eabihf
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustc -Vv
       - uses: Swatinem/rust-cache@v2
 
       # With SOURCE_DATE_EPOCH set (the commit's time), the same tree must produce the same digest. If
@@ -272,9 +275,9 @@ jobs:
           # the check below passes `--no-default-features`, so this used to compare two
           # different firmwares and report the difference as non-determinism.
           build() {
-            cargo build --release -p catcard-fw --target thumbv7em-none-eabihf \
+            cargo build --locked --release -p catcard-fw --target thumbv7em-none-eabihf \
               --no-default-features --features board-mk4 >/dev/null
-            cargo run --release -q -p catcard-image -- build \
+            cargo run --locked --release -q -p catcard-image -- build \
               target/thumbv7em-none-eabihf/release/catcard-fw \
               --board mk4 --bin "$1" | grep '^digest'
           }
@@ -295,13 +298,46 @@ jobs:
         run: |
           set -euo pipefail
           cargo clean -p catcard-fw --release --target thumbv7em-none-eabihf
-          env -u RUSTFLAGS cargo build --release -p catcard-fw \
+          env -u RUSTFLAGS cargo build --locked --release -p catcard-fw \
             --target thumbv7em-none-eabihf --no-default-features --features board-mk4
-          env -u RUSTFLAGS cargo run --release -q -p catcard-image -- build \
+          env -u RUSTFLAGS cargo run --locked --release -q -p catcard-image -- build \
             target/thumbv7em-none-eabihf/release/catcard-fw \
             --board mk4 --bin /tmp/no-rustflags.bin >/dev/null
           cmp /tmp/a.bin /tmp/no-rustflags.bin || {
             echo "::error::firmware bytes depend on whether RUSTFLAGS is set"; exit 1; }
+
+  cross-host:
+    name: Compare Linux and macOS firmware
+    needs: firmware
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustc -Vv
+      - uses: Swatinem/rust-cache@v2
+      # Compare to the actual Linux CI artifact for this commit. The mk3 needs
+      # neither TSS nor separate apps for this configuration.
+      - uses: actions/download-artifact@v7
+        with:
+          name: catcard-mk3-multichain
+          path: linux
+      - name: Rebuild the mk3 multichain image on Apple silicon
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          make mk3 SHIP=1
+          git diff --exit-code -- Cargo.lock
+      - name: Compare the entire signed DFU
+        run: |
+          linux=linux/catcard-mk3-multichain.dfu
+          mac=out/catcard-mk3.dfu
+          shasum -a 256 "$linux" "$mac"
+          wc -c "$linux" "$mac"
+          if ! cmp "$linux" "$mac"; then
+            echo "::warning::Native macOS and Linux mk3 images differ"
+            echo "Native macOS and Linux mk3 images differ." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   cleanroom:
     name: Clean-room boundary

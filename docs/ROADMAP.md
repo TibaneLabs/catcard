@@ -194,8 +194,8 @@ generously (order 2^20 levels), but it is not unlimited the way BIP-32 is.
 ## Ongoing
 
 - **Security review.** Every milestone that touches secrets needs one before it lands.
-- **Reproducible builds.** `SOURCE_DATE_EPOCH` is honoured; the rest of the toolchain
-  pinning is [`RELEASING.md`](RELEASING.md).
+- **Reproducible builds.** CI checks [one image on Linux and macOS](RELEASING.md#reproducible-builds).
+  Extend that comparison to the full release matrix.
 - ~~**NIST CAVP DRBG vectors**~~ — done: every HMAC_DRBG SHA-256 case runs in
   `catcard-entropy/tests/cavp_hmac_drbg.rs`.
 - **Entropy estimation from real captures**, to replace the conservative credit rates

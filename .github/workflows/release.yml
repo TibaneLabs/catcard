@@ -125,9 +125,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: refs/tags/${{ env.TAG }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: thumbv7em-none-eabihf
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustc -Vv
       - uses: Swatinem/rust-cache@v2
 
       - name: Shape
@@ -187,7 +188,7 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ steps.shape.outputs.opt }}
         run: |
-          cargo build --release -p catcard-fw \
+          cargo build --locked --release -p catcard-fw \
             --target thumbv7em-none-eabihf \
             --no-default-features --features ${{ steps.shape.outputs.features }}
 
@@ -210,9 +211,9 @@ jobs:
         if: steps.shape.outputs.apps != ''
         run: |
           cd apps
-          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --release
+          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --locked --release
           # The games draw through catcard_app::screen, so the Q1 gets its own build.
-          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --release -p app-games \
+          RUSTFLAGS="$RUSTFLAGS -C link-arg=-Tlink.x" cargo build --locked --release -p app-games \
             --features board-q1 --target-dir target/q1
 
       - name: Assemble, sign and verify
@@ -220,14 +221,14 @@ jobs:
           set -euo pipefail
           mkdir -p out
           name=${{ steps.shape.outputs.name }}
-          cargo run --release -q -p catcard-image -- build \
+          cargo run --locked --release -q -p catcard-image -- build \
             target/thumbv7em-none-eabihf/release/catcard-fw \
             --board ${{ steps.shape.outputs.package }} \
             --version "$CATCARD_VERSION" ${{ steps.shape.outputs.compat }} ${{ steps.shape.outputs.apps }} \
             --bin "out/$name.bin" --dfu "out/$name.dfu" | tee "out/$name.log"
-          cargo run --release -q -p catcard-image -- verify \
+          cargo run --locked --release -q -p catcard-image -- verify \
             "out/$name.bin" --board ${{ steps.shape.outputs.package }}
-          cargo run --release -q -p catcard-image -- info "out/$name.dfu"
+          cargo run --locked --release -q -p catcard-image -- info "out/$name.dfu"
 
       - name: Attach to the draft
         env:

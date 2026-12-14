@@ -419,18 +419,11 @@ shasum -a 256 out/catcard-q1-7.0.0-alpha3.dfu   # compare with the release's SHA
 The mk4/mk5 image adds `--hw-compat mk4,mk5` and uses `--board mk5`; `-games` images add
 `games` to the features; `-bitcoin` images leave out `multichain`.
 
-**Where this stands today -- not yet reproducible across machines.** Rebuilding
-`v7.0.0-alpha3` with the recipe above on macOS (arm64), with the same Rust the release used
-(1.98.1, 2026-09-01), does **not** reproduce the published digest: the code is the same,
-but it is laid out in a different order in the image, so the bytes and the hash differ.
-The release was built on GitHub's Linux x86_64 runners, and CI's own check -- two builds
-of every push, compared -- runs on one such machine, which is why it has not caught this.
-Until it is fixed, a matching digest can only be expected from a rebuild on the same
-platform the release used, and even that has not yet been confirmed independently. Making
-the image identical across build hosts, and pinning the exact compiler version
-(`rust-toolchain.toml` names only the `stable` channel; the version a release used is
-printed in its run's toolchain step), are open items in
-[`docs/RELEASING.md`](RELEASING.md#reproducible-builds).
+**Comparing builds across hosts.** A macOS arm64 rebuild of `v7.0.0-alpha3`
+with Rust 1.98.1 differed from the Linux x86_64 release. Current commits pin
+the compiler and CI compares one mk3 image on those two platforms. See
+[Reproducible builds](RELEASING.md#reproducible-builds) for scope and limitations.
+For older releases check the original workflow log for the compiler version.
 
 ### What to check when reading
 

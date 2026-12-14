@@ -1,4 +1,4 @@
 [toolchain]
-channel = "stable"
+channel = "1.100.0"
 components = ["rust-src", "rustfmt", "clippy", "llvm-tools"]
 targets = ["thumbv7em-none-eabihf"]

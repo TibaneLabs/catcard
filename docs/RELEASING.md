@@ -22,7 +22,7 @@ To rebuild an existing tag, run `gh workflow run release.yml -f tag=v7.0.0-alpha
 with the desired tag. This uses the default branch's workflow and the tagged commit's
 code and timestamp. It replaces existing assets of the same name and refreshes the
 release notes. Record the original checksums first. Changes to the workflow, build
-host or stable toolchain can change the images.
+host or Rust toolchain can change the images.
 
 The tag's suffix is folded to fit the header: `v7.0.0-alpha1` is stamped `7.0.0a1`
 (`alpha` -> `a`, `beta` -> `b`, `rc` -> `r`). The firmware reports the same string on
@@ -46,7 +46,8 @@ git tag -a v7.0.0-alpha1 -m "CatCard 7.0.0-alpha1" && git push origin v7.0.0-alp
 A hardware wallet whose binaries cannot be independently reproduced asks users to trust
 the person who ran the compiler. The pieces already in place:
 
-- `rust-toolchain.toml` pins the toolchain channel and target.
+- `rust-toolchain.toml` pins Rust 1.100.0 and the target. CI and the tag workflow
+  use the toolchain file in the checked-out commit. Older tags may specify `stable`.
 - `Cargo.lock` is committed.
 - `SOURCE_DATE_EPOCH` sets the header timestamp. CI checks that two builds on the
   same runner produce byte-identical images.
@@ -56,16 +57,15 @@ the person who ran the compiler. The pieces already in place:
   linker script is supplied by `catcard-fw/build.rs`, so setting `RUSTFLAGS` leaves
   the board's memory layout in place.
 
-Still open:
+CI also rebuilds the mk3 multichain image without games on a macOS arm64
+runner and compares the entire DFU to the Linux x86_64 artifact. Both builds
+use the same commit time, lockfile and Rust version. Check the **Compare Linux
+and macOS firmware** job for both SHA-256 hashes and any mismatch warning.
+This samples one configuration per push. Verify other release images separately.
 
-- **Identical images across build hosts.** A rebuild of `v7.0.0-alpha3` on macOS arm64
-  with the same rustc (1.98.1) as the release's Linux x86_64 runner differs from the
-  published image: same strings, different layout, a 512-byte size difference
-  (2026-09-28). CI's check builds twice on one runner, so it cannot see this; it needs a
-  cross-host check, and the cause (something whose order depends on the build host)
-  found and fixed.
-- Pinning the exact toolchain *version* rather than `stable`, and a container recipe so
-  the build environment is reproducible too.
+A macOS arm64 rebuild of `v7.0.0-alpha3` with Rust 1.98.1 differed from the Linux
+release by 512 bytes (2026-09-28). Pinning the compiler alone does not establish
+that past releases reproduce on other hosts.
 
 CI builds (not only tags) now take `SOURCE_DATE_EPOCH` from their commit, so each CI
 image's header timestamp says when its code was committed.
