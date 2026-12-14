@@ -764,6 +764,30 @@ already pending offers, which the script does not simulate.
 4. Check that an unrelated framing error leaves a previously completed offer
    awaiting its answer. Repeat for an approved image.
 
+## Regression checks for passphrase changes
+
+These UI checks still need a device or emulator. Use test words with no funds.
+Keep the Bitcoin network fixed so the first receive addresses are comparable.
+
+1. Record the plain wallet's fingerprint, first address and nickname. Apply
+   a passphrase, save it to a test card and choose a different nickname.
+2. Preview a second passphrase and cancel. Verify the first passphrase's
+   fingerprint, address and nickname are unchanged. Repeat with a simulated
+   failure reading the seed during preview.
+3. Clear the passphrase with empty input. Check the plain wallet's details,
+   restore the saved passphrase and check that wallet's details again.
+4. On Q1, import the following test file through Secure Notes in the plain
+   wallet. Preview each password with Apply as BIP-39 Passphrase. Expect the
+   same fingerprint and address for both. After confirming one, the original
+   note should close. Clearing the passphrase should restore the original list.
+
+```json
+{"catcard_notes":1,"notes":[
+  {"kind":"pw","title":"Composed","password":"café"},
+  {"kind":"pw","title":"Decomposed","password":"cafe\u0301"}
+]}
+```
+
 ## Recording the results
 
 Every `[?]` this session resolves should move out of `HARDWARE-OPEN-ITEMS.md` and into

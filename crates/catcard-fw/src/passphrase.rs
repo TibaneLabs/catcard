@@ -60,17 +60,18 @@ fn set(text: &str) {
     // SAFETY: as in `active`.
     let slot = unsafe { &mut *core::ptr::addr_of_mut!(ACTIVE) };
     wipe(slot);
-    let _ = slot.push_str(text);
-    // Anything derived under the previous passphrase belongs to a different wallet.
-    crate::pubkeys::forget();
+    // Typed and imported text are capped at MAX_LEN. Saved text has its
+    // own byte limit, checked here so a change cannot silently select "".
+    const { assert!(pwsave::MAX_PASSPHRASE <= MAX_LEN) };
+    slot.push_str(text).expect("validated passphrase length");
+    crate::key::forget_cached_wallet();
 }
 
-/// Forget the passphrase, wiping it.
-pub(crate) fn clear() {
+/// Wipe the passphrase before a source change. The caller invalidates
+/// wallet caches in [`crate::key::set`] as part of the same change.
+pub(crate) fn clear_for_key_change() {
     // SAFETY: as in `active`.
     wipe(unsafe { &mut *core::ptr::addr_of_mut!(ACTIVE) });
-    // As in `set`: the cached keys are the passphrase's wallet, not this one.
-    crate::pubkeys::forget();
 }
 
 /// Empty a string and wipe the bytes it held, tail included.
@@ -132,11 +133,14 @@ fn enter(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'_>) {
     };
     if entry.is_empty() {
         // An empty passphrase is the plain wallet, which is what clearing means.
-        clear();
+        set("");
         crate::catlog!("passphrase: cleared");
         // The status bar names the wallet in force, and the plain one's fingerprint is
         // not what was cached a moment ago. Derive it rather than leave the bar blank.
         crate::pubkeys::warm_fingerprint(gate, login, ui.panel);
+        if let Some(fp) = crate::pubkeys::known_fingerprint() {
+            crate::settings::open_wallet(gate, login, ui.panel, HEAD, fp);
+        }
         menu::message(ui.panel, HEAD, "cleared", "the plain wallet");
         menu::wait_for_any_key(ui);
         return;
@@ -195,7 +199,7 @@ pub(crate) fn apply(
     put_in_force(gate, login, ui, text, None).is_some()
 }
 
-/// Put `text` in force, show the wallet it opens, and keep it if the owner says so.
+/// Preview the wallet `text` opens, applying it only once the owner confirms.
 ///
 /// `expect`, when given, is the fingerprint a saved entry was labelled with: a wallet
 /// that comes out differently is said before the question, as stock says it, since the
@@ -209,16 +213,21 @@ fn put_in_force(
     text: &str,
     expect: Option<[u8; 4]>,
 ) -> Option<[u8; 4]> {
-    // What the status bar is naming now, to put back if this is not applied.
-    let previous = crate::pubkeys::known_fingerprint();
-
-    // Derive with it and show where it lands, before it is in force anywhere else.
-    set(text);
-    let Some(master) = menu::unlock_master(gate, login, ui, HEAD) else {
-        // The seed could not be read, so nothing was proven: leave no passphrase in force.
-        clear();
-        crate::pubkeys::note_fingerprint(previous);
-        return None;
+    // Preview against the words directly. An error or cancellation must leave
+    // the current passphrase, cached account keys and fingerprint together.
+    let preview = menu::seed_entropy(gate, login, ui.panel, HEAD).and_then(|(mut entropy, len)| {
+        let net = crate::prefs::network();
+        menu::stretch_phrase(ui.panel, HEAD, &mut entropy, len, text, |seed, kw| {
+            catcard_wallet::bip32::ExtendedPrivKey::from_seed(seed, net, kw).ok()
+        })
+    });
+    let master = match preview {
+        Ok(master) => master,
+        Err(why) => {
+            menu::message(ui.panel, HEAD, why, "any key to go back");
+            menu::wait_for_any_key(ui);
+            return None;
+        }
     };
     let fingerprint = crate::keywork::run(|kw| master.fingerprint(kw));
     let mut busy = menu::Working::new(ui.panel, HEAD, "deriving");
@@ -227,9 +236,6 @@ fn put_in_force(
 
     let head = xfp_text(fingerprint);
     let shown = address.as_deref().unwrap_or("(no address)");
-    // The event, never the fingerprint: the log is readable by any host, and a
-    // fingerprint would let one match this passphrase wallet against PSBTs later.
-    crate::catlog!("passphrase: set");
 
     if let Some(saved) = expect.filter(|&e| e != fingerprint) {
         // Not the wallet it was saved for: different words are in force, or the
@@ -247,6 +253,9 @@ fn put_in_force(
 
     menu::ask(ui.panel, head.as_str(), shown, "use this wallet?");
     if menu::confirmed(ui) {
+        set(text);
+        // The event only, never the fingerprint. Any host can read the log.
+        crate::catlog!("passphrase: set");
         // This wallet is the one in force now, and its fingerprint was just derived --
         // so the bar gets it without a second stretch.
         crate::pubkeys::note_fingerprint(Some(fingerprint));
@@ -255,9 +264,7 @@ fn put_in_force(
         menu::wait_for_any_key(ui);
         Some(fingerprint)
     } else {
-        clear();
-        crate::pubkeys::note_fingerprint(previous);
-        menu::message(ui.panel, HEAD, "not applied", "the plain wallet");
+        menu::message(ui.panel, HEAD, "not applied", "wallet unchanged");
         menu::wait_for_any_key(ui);
         None
     }

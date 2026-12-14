@@ -131,7 +131,8 @@ pub(crate) fn screen(
     if !ensure_enabled(gate, login, ui) {
         return;
     }
-    loop {
+    // Applying a password can switch to a wallet that has notes disabled.
+    while crate::prefs::current().notes == Some(true) {
         let _busy = menu::blocking_screen(ui.panel, HEAD, "reading");
         let next = {
             let (Some(mut doc), Some(mut text)) =
@@ -522,7 +523,10 @@ fn open(
                 Ok(())
             }
             DocExit::Selected(APPLY_PP) => {
-                apply_passphrase(gate, login, ui, &item);
+                // The old index has no meaning in the new wallet.
+                if apply_passphrase(gate, login, ui, &item) {
+                    return;
+                }
                 Ok(())
             }
             _ => return,
@@ -1494,9 +1498,10 @@ fn apply_passphrase(
     login: &mut catcard_pin::Login,
     ui: &mut Ui<'_>,
     item: &Item<'_>,
-) {
+) -> bool {
     if item.password.is_empty() {
-        return say(ui, "no password stored");
+        say(ui, "no password stored");
+        return false;
     }
     menu::ask(
         ui.panel,
@@ -1504,10 +1509,7 @@ fn apply_passphrase(
         "open the wallet this",
         "password names?",
     );
-    if !menu::confirmed(ui) {
-        return;
-    }
-    if crate::passphrase::apply(gate, login, ui, item.password) {}
+    menu::confirmed(ui) && crate::passphrase::apply(gate, login, ui, item.password)
 }
 
 // ---------------------------------------------------------------------------

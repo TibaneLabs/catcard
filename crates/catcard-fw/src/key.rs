@@ -117,7 +117,7 @@ pub(crate) fn tss() -> Option<&'static (catcard_tss::Summary, usize)> {
 /// No passphrase applies to it: a passphrase is a BIP-39 thing, and this key has no words.
 #[cfg(all(feature = "tss", not(feature = "board-mk3")))]
 pub(crate) fn set_tss(summary: catcard_tss::Summary, index: usize) {
-    crate::passphrase::clear();
+    crate::passphrase::clear_for_key_change();
     set(Source::Tss);
     // SAFETY: as in `tss`.
     unsafe { *core::ptr::addr_of_mut!(TSS) = Some((summary, index)) };
@@ -251,7 +251,7 @@ pub(crate) fn set_temporary_xprv(chain_code: &[u8; 32], key: &[u8; 32], method: 
     if !catcard_wallet::bip32::is_valid_secret(key) {
         return false;
     }
-    crate::passphrase::clear();
+    crate::passphrase::clear_for_key_change();
     load(Loaded::Xprv, &[chain_code, key], method);
     true
 }
@@ -261,7 +261,7 @@ pub(crate) fn set_temporary_wif(key: &[u8; 32], method: &str) -> bool {
     if !catcard_wallet::bip32::is_valid_secret(key) {
         return false;
     }
-    crate::passphrase::clear();
+    crate::passphrase::clear_for_key_change();
     load(Loaded::Wif, &[key], method);
     true
 }
@@ -327,6 +327,11 @@ pub(crate) fn set(source: Source) {
     }
     // SAFETY: as in `in_force`.
     unsafe { *core::ptr::addr_of_mut!(SOURCE) = source };
+    forget_cached_wallet();
+}
+
+/// A new source or a new BIP-39 passphrase changes the wallet in force.
+pub(crate) fn forget_cached_wallet() {
     // Everything cached belongs to the wallet that was in force a moment ago -- the
     // derived keys, and the settings file, which is a different file per wallet.
     crate::pubkeys::forget();
@@ -342,7 +347,7 @@ pub(crate) fn set(source: Source) {
 /// down, and leaving a passphrase in force would land somewhere else that merely looks
 /// like it on the way past.
 pub(crate) fn to_root() {
-    crate::passphrase::clear();
+    crate::passphrase::clear_for_key_change();
     set(Source::Root);
 }
 
