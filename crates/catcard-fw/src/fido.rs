@@ -957,7 +957,9 @@ impl Env for UiEnv<'_, '_> {
             if !self.random(&mut iv) {
                 return Err(ctap2::status::OTHER);
             }
-            passkey_file(&key, &iv, 1, f)
+            let remaining = passkey_file(&key, &iv, 1, f)?;
+            REMAINING.store(remaining, Ordering::Relaxed);
+            Ok(())
         }
     }
 
@@ -1026,8 +1028,9 @@ fn passkey_path(key: &passkeys::PasskeyKey) -> heapless::String<32> {
 }
 
 /// Open this wallet's passkey file in a heap block, run `f`, and write the file back if
-/// it changed (removing it when nothing is left). The block holds what is there plus room
-/// for one more, at most [`passkeys::MAX_FILE`], and is wiped when it goes back.
+/// it changed (removing it when nothing is left). Return the remaining capacity to the
+/// caller. A restore may be writing a generation that is not yet active, so publishing
+/// its count to USB must wait until that generation is in force.
 #[cfg(not(feature = "board-mk3"))]
 #[inline(never)]
 fn passkey_file(
@@ -1035,7 +1038,7 @@ fn passkey_file(
     iv: &[u8; 16],
     more: usize,
     f: &mut dyn FnMut(&mut Passkeys<'_>) -> bool,
-) -> Result<(), u8> {
+) -> Result<u8, u8> {
     use passkeys::CAPACITY;
     const FAIL: u8 = ctap2::status::OTHER;
     let path = passkey_path(key);
@@ -1054,12 +1057,11 @@ fn passkey_file(
     })?;
     let changed = f(&mut list);
     let left = list.len();
-    REMAINING.store((CAPACITY - left) as u8, Ordering::Relaxed);
     if changed {
         let n = passkeys::seal_file(buf, key, iv);
         write_passkey_file(&path, (left > 0).then_some(&buf[..n]))?;
     }
-    Ok(())
+    Ok((CAPACITY - left) as u8)
 }
 
 /// The passkey file read into a heap block with room for `more` passkeys more, and its
@@ -1568,10 +1570,8 @@ fn backup_passkeys_screen(gate: &Callgate, login: &mut catcard_pin::Login, ui: &
 ///
 /// A copy made at another **generation** -- before or after a security-key reset -- is
 /// this wallet's but sealed under that generation's key, and its passkeys sign with that
-/// generation's keys. Restoring it means moving the wallet's generation to the copy's,
-/// which brings back every login of that generation and puts every one registered since
-/// out of reach until it is moved back. It is asked on the approval page, with the 7 key,
-/// and never done otherwise.
+/// generation's keys. With the owner's approval, restore that generation's file
+/// before switching away from the current one.
 #[cfg(not(feature = "board-mk3"))]
 #[inline(never)]
 fn restore_passkeys(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'_>) {
@@ -1607,11 +1607,11 @@ fn restore_passkeys(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
     else {
         return fail(ui, "not a passkey", "backup file");
     };
-    let current = crate::prefs::current().fido_gen;
+    let switch = crate::prefs::current().fido_gen != Some(generation);
 
     // Whose is it? Checked under this wallet's key at the copy's generation, before
     // anything is asked or changed.
-    let key = if current == Some(generation) {
+    let key = if !switch {
         let mut env = UiEnv {
             gate,
             login,
@@ -1635,10 +1635,8 @@ fn restore_passkeys(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
         return fail(ui, "not this wallet's", "passkeys");
     }
 
-    if current != Some(generation) {
+    if switch {
         let wallet = wallet_line();
-        let mut main: heapless::String<48> = heapless::String::new();
-        let _ = write!(main, "Use the security key the backup was made with?");
         let mut env = UiEnv {
             gate,
             login,
@@ -1647,18 +1645,41 @@ fn restore_passkeys(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
         };
         let q = Question::new(
             "Switch security key?",
-            main.as_str(),
-            &[
-                "Logins made since then stop working.",
-                "Older logins work again.",
-                wallet.as_str(),
-            ],
+            "Use the security key the backup was made with?",
+            &["Current logins stop working.", wallet.as_str()],
             "switch",
             "keep",
         );
         if env.ask(&q, Key::Digit(7)) != Presence::Allowed {
             return;
         }
+    }
+
+    let mut merged = passkeys::Merged::default();
+    let buf = block.bytes();
+    let Ok(from) = Passkeys::open(&key, &mut buf[sealed.start..], sealed_len) else {
+        return fail(ui, "the backup is damaged", "nothing changed");
+    };
+    let mut iv = [0u8; 16];
+    if ui.drbg.generate(&mut iv).is_err() {
+        return fail(ui, "no randomness", "nothing changed");
+    }
+    let result = passkey_file(&key, &iv, from.len(), &mut |to| {
+        merged = to.merge(&from);
+        merged.added > 0
+    });
+    // Wipe the opened copy and give the settings save room for its two buffers.
+    drop(block);
+    let Ok(remaining) = result else {
+        return fail(ui, "could not save", "the passkeys");
+    };
+    if merged.added == 0 && merged.already == 0 && merged.no_room > 0 {
+        return fail(ui, "no room for", "the passkeys");
+    }
+
+    // Each generation owns a separate file. If saving the preference fails, the
+    // current key is still active and retrying the merge will find the saved records.
+    if switch {
         let value = catcard_settings::prefs::fido_generation_value(generation);
         let raw = crate::prefs::quoted(&value);
         let now = crate::prefs::current();
@@ -1673,35 +1694,13 @@ fn restore_passkeys(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
                 ..now
             },
         );
-        forget();
         if !saved {
-            return fail(ui, "could not switch", "the security key");
+            return fail(ui, "key switch failed", "retry restore");
         }
+        forget();
         crate::catlog!("fido: generation switched to {} from a backup", generation);
     }
-
-    // Into this wallet's file at this generation, made if there is none: what it lacks
-    // is added, what it has is left. The block opened for that has room for every
-    // passkey in the copy.
-    let mut merged = passkeys::Merged::default();
-    let buf = block.bytes();
-    let Ok(from) = Passkeys::open(&key, &mut buf[sealed.start..], sealed_len) else {
-        return fail(ui, "the backup is damaged", "nothing changed");
-    };
-    let mut iv = [0u8; 16];
-    if ui.drbg.generate(&mut iv).is_err() {
-        return fail(ui, "no randomness", "nothing changed");
-    }
-    let done = passkey_file(&key, &iv, from.len(), &mut |to| {
-        merged = to.merge(&from);
-        merged.added > 0
-    })
-    .is_ok();
-    // The copy lies decrypted in the block until here; a block is wiped as it goes.
-    drop(block);
-    if !done {
-        return fail(ui, "could not write", "the passkeys");
-    }
+    REMAINING.store(remaining, Ordering::Relaxed);
     crate::catlog!(
         "fido: passkeys restored: {} added, {} already here, {} no room",
         merged.added,
