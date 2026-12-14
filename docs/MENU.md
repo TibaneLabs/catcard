@@ -50,6 +50,11 @@ the other ways of joining shares; stock has no counterpart.
 
 ## Settings
 
+On the Q1, the right side of the Settings list shows the current logout timer,
+display units, fee cap, SLIP-132 export switch, menu wrapping, LCD brightness
+and Secure Notes state. The logout timer covers inactivity in the wallet. Open
+**Idle timeout** to see the separate battery power-off timer.
+
 | Ours | Stock | |
 |---|---|---|
 | `Login` → `Change PIN` | `Login Settings` → `Change Main PIN` | ✅ |
@@ -134,9 +139,13 @@ it uses the total input value. A 1,000 sat fee on 100,000 sat of inputs returned
 as 99,000 sat of change is 1%.
 
 The review shows whole percentages rounded down. The warning and cap use the
-exact ratio. A fee just over 5% shows `(5%) HIGH`, and a fee just over 10% exceeds
-the default cap. **No cap** keeps the warning. If a foreign input cannot be priced,
+exact ratio. A fee just over 5% shows `5% HIGH` on Q1 and `(5%) HIGH` on the
+mono boards. A fee just over 10% exceeds the default cap. **No cap** keeps the warning. If a foreign input cannot be priced,
 the screen says `Fee UNKNOWN` and the percentage cap cannot be checked.
+
+The Q1 first shows **Sending**, **Change** and **Fee** with the values on the
+right. Output numbers start at one and continue across pages. Warnings are
+orange and always explained in text.
 
 Confirm scrolls to the bottom of a page, then advances to the next page.
 Only the last page offers **sign**. Cancel on any page declines the entire request.
@@ -184,6 +193,22 @@ the storage and open `Export sidecar .sig`. Use the export only if the result is
 If either file is missing or a check fails, export again to working storage. Remove
 only copies you know are incomplete, using `Utils` → `Browse files`. Some exports
 are unsigned by design. Repeat an interrupted unsigned export before using it.
+
+## Preview the Q1 screens
+
+From the workspace root, run `cargo screens --locked` to write seven 320×240
+PNGs under `out/screens/`. Use `cargo screens --locked -- /tmp/q1` to choose
+another directory. Running the command again replaces the named previews.
+
+The previews cover PIN entry, the home grid, Settings, a sign-in question,
+an address QR and both ends of a scrolling transaction review. They use
+the firmware's drawing functions and RGB565 palettes with fixed sample data.
+The example addresses have invalid checksums. The tool runs entirely on the
+host and does not read any wallet or device data.
+
+Run `cargo test --locked -p catcard-screens` to render every preview twice
+and decode each PNG back to panel pixels. This checks image generation. Check
+display timing, key handling and camera readability on a Q1.
 
 ## Help on the Q1
 

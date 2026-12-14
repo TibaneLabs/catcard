@@ -1,0 +1,17 @@
+[package]
+name = "catcard-screens"
+description = "Render Q1 previews with the firmware's display widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyd.workspace = true
+catcard-ui.workspace = true
+catcard-png.workspace = true
+compcol.workspace = true
+outscript.workspace = true

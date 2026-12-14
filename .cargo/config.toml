@@ -35,3 +35,6 @@ fw-q1-ship  = "build --release -p catcard-fw --target thumbv7em-none-eabihf --no
 
 # The firmware and the kernel both require a Cortex-M target.
 t        = "test --workspace --exclude catcard-fw --exclude catcard-kernel"
+
+# Render representative Q1 frames from synthetic data on the development host.
+screens = "run --quiet -p catcard-screens"

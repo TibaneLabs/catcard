@@ -306,6 +306,17 @@ name = "catcard-qr"
 version = "7.0.0"
 
 [[package]]
+name = "catcard-screens"
+version = "7.0.0"
+dependencies = [
+ "anyd",
+ "catcard-png",
+ "catcard-ui",
+ "compcol 0.8.0",
+ "outscript",
+]
+
+[[package]]
 name = "catcard-sd"
 version = "7.0.0"
 dependencies = [

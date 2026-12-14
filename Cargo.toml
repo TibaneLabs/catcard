@@ -33,6 +33,7 @@ members = [
     "crates/catcard-qr",
     "crates/catcard-tss",
     "tools/catcard-image",
+    "tools/catcard-screens",
     "tools/tss-member",
 ]
 
@@ -60,6 +61,7 @@ default-members = [
     "crates/catcard-wallet",
     "crates/catcard-tss",
     "tools/catcard-image",
+    "tools/catcard-screens",
     "tools/tss-member",
     "crates/catcard-nfc",
 ]
