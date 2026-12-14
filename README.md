@@ -245,6 +245,7 @@ crates/
   catcard-fw         the firmware binary
 tools/
   catcard-image      build, sign, verify and package images
+  catcard-screens    render Q1 previews with synthetic data (`cargo screens --locked`)
   tss-member/        simulate threshold signing members on the host (test wallets only)
   artgen/            turn art into the indexed and deflated forms the firmware draws
   fontgen/           turn fonts into the tables the renderer walks

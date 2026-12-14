@@ -174,6 +174,11 @@ generator checks that 100 slots suffice for every device input up to 100 bytes.
 The wallet API returns an error on a longer run and leaves the seed untouched.
 ASCII passphrases follow the original direct path.
 
+Normalization runs inside the first masked stretch step. The Unicode lookups
+and combining-mark ordering take input-dependent time. Interrupt masking
+hides intermediate steps but leaves the total duration observable. The
+PBKDF2 round count (2048) and progress intervals remain fixed.
+
 To regenerate and check the tables, use the official Unicode 17.0.0
 [`UnicodeData.txt`](https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt) and
 [`NormalizationTest.txt`](https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt).
@@ -186,10 +191,9 @@ NFKD_TEST="$PWD/NormalizationTest.txt" cargo test --release -p catcard-wallet nf
 
 ## Testing
 
-`cargo t` runs every crate except `catcard-fw` on the host. That is not a compromise —
-the correctness-critical logic (image format, digest, ABI layout, entropy policy, DRBG,
-ELF flattening, DfuSe) is portable by construction, so it is all covered by ordinary
-unit tests with no hardware and no emulator.
+`cargo t --locked` runs the portable crates on the host, excluding the ARM-only
+`catcard-fw` and `catcard-kernel`. Host tests cover the image format, digest,
+ABI layout, entropy policy, DRBG, ELF flattening and DfuSe.
 
 What that leaves untested until hardware exists: the register writes in `catcard-hal`,
 and anything downstream of the callgate. `catcard-hal`'s host tests cover the address

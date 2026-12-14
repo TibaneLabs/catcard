@@ -496,6 +496,35 @@ pub fn format_code(code: u32, digits: u8) -> heapless::String<8> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn imported_passwords_keep_their_spelling_and_derive_the_same_bip39_wallet() {
+        use catcard_wallet::{KeyWork, bip39::Mnemonic};
+
+        // Both a literal character and a JSON escape reach the Q1 passphrase screen.
+        let file = r#"{"catcard_notes":1,"notes":[
+            {"kind":"pw","title":"Composed","password":"café"},
+            {"kind":"pw","title":"Decomposed","password":"cafe\u0301"}
+        ]}"#;
+        let kw = KeyWork::host();
+        let mnemonic = Mnemonic::from_entropy(&[0; 16], &kw).unwrap();
+        let mut entries = json::elements(exported(file.as_bytes()).unwrap()).unwrap();
+        let mut derive = |expected: &str| {
+            let mut scratch = [0; 1024];
+            let item = Item::parse(entries.next().unwrap().unwrap())
+                .unwrap()
+                .unescape(&mut scratch.as_mut_slice())
+                .unwrap();
+            item.check().unwrap();
+            assert_eq!(item.kind, Kind::Password);
+            assert_eq!(item.password, expected);
+            let mut seed = [0; 64];
+            mnemonic.to_seed(item.password, &mut seed, &kw).unwrap();
+            seed
+        };
+        assert_eq!(derive("café"), derive("cafe\u{301}"));
+        assert!(entries.next().is_none());
+    }
+
     fn note(title: &'static str, body: &'static str) -> Item<'static> {
         Item {
             kind: Kind::Note,
