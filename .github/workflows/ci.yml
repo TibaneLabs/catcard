@@ -47,10 +47,14 @@ jobs:
       # The RngHealth report as tools/rng_report.py reads it, against the firmware's vector.
       - run: python3 tools/test_rng_report.py
       - run: python3 tools/test_stackdepth.py
+      - run: python3 tools/test_arm_rustc.py
 
   firmware:
     name: ${{ matrix.board }} ${{ matrix.chains }}${{ matrix.games && ' +games' || '' }}
     runs-on: ubuntu-latest
+    env:
+      RUSTC_WRAPPER: ${{ github.workspace }}/tools/arm_rustc.py
+      RUSTFLAGS: -D warnings --cfg catcard_repro_v1
     strategy:
       fail-fast: false
       # Every shape that ships: three boards, two chain builds, games or not. Twelve
@@ -263,6 +267,8 @@ jobs:
   reproducible:
     name: Reproducible build
     runs-on: ubuntu-latest
+    env:
+      RUSTC_WRAPPER: ${{ github.workspace }}/tools/arm_rustc.py
     steps:
       - uses: actions/checkout@v6
       - name: Build timestamp from the commit
@@ -342,8 +348,8 @@ jobs:
           shasum -a 256 "$linux" "$mac"
           wc -c "$linux" "$mac"
           if ! cmp "$linux" "$mac"; then
-            echo "::warning::Native macOS and Linux mk3 images differ"
-            echo "Native macOS and Linux mk3 images differ." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Native macOS and Linux mk3 images differ"
+            exit 1
           fi
 
   cleanroom:

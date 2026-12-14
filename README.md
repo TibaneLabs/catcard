@@ -142,7 +142,11 @@ the boot path; see [`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 ## Build
 
+Install Rust through rustup. The checkout pins Rust 1.100.0 and the ARM
+target. Python 3 is needed for tests and for reproducible `SHIP=1` images.
+
 ```sh
+rustup toolchain install --profile minimal
 make                  # multichain dev images for every board in out/
 make q1               # just the Q1 -> out/catcard-q1.{bin,dfu}
 make mk4-mk5          # one image for both boards

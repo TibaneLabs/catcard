@@ -131,6 +131,7 @@ test:
 	python3 tools/test_trng_assess.py
 	python3 tools/test_rng_report.py
 	python3 tools/test_stackdepth.py
+	python3 tools/test_arm_rustc.py
 
 # What CI runs, so a green tree here means a green tree there.
 #
@@ -139,6 +140,14 @@ test:
 # that all looked clean from here. The workspace clippy and the format check are the
 # other two gates CI applies and this did not.
 export RUSTFLAGS := -D warnings
+
+# Cargo folds the build host into some ARM crate identifiers. Use the
+# same identifiers as CI for shipped images. The cfg gives Cargo a new
+# cache key even if it has unwrapped dependencies in this target directory.
+ifneq ($(SHIP),)
+  export RUSTC_WRAPPER := $(CURDIR)/tools/arm_rustc.py
+  export RUSTFLAGS += --cfg catcard_repro_v1
+endif
 
 lint:
 	$(CARGO) fmt --all -- --check

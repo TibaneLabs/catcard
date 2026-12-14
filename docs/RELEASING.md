@@ -57,15 +57,50 @@ the person who ran the compiler. The pieces already in place:
   linker script is supplied by `catcard-fw/build.rs`, so setting `RUSTFLAGS` leaves
   the board's memory layout in place.
 
-CI also rebuilds the mk3 multichain image without games on a macOS arm64
-runner and compares the entire DFU to the Linux x86_64 artifact. Both builds
-use the same commit time, lockfile and Rust version. Check the **Compare Linux
-and macOS firmware** job for both SHA-256 hashes and any mismatch warning.
-This samples one configuration per push. Verify other release images separately.
+### Comparing Linux and macOS
 
-A macOS arm64 rebuild of `v7.0.0-alpha3` with Rust 1.98.1 differed from the Linux
-release by 512 bytes (2026-09-28). Pinning the compiler alone does not establish
-that past releases reproduce on other hosts.
+The **Compare Linux and macOS firmware** job rebuilds the mk3 multichain
+image without games on macOS arm64. It prints both SHA-256 hashes and fails
+if any byte differs from the Linux x86_64 DFU. This samples one configuration
+per push. Verify other release images separately.
+
+Cargo includes the build host in some crate identifiers, even for ARM code.
+Those identifiers affect symbol names and the order of code in flash. At
+`c4bedc7` the native macOS build was 512 bytes larger than the Linux build.
+Changing only the host triple reported to Cargo reproduced the difference.
+
+For shipped builds [the compiler wrapper](../tools/arm_rustc.py) replaces
+Cargo's `-C metadata` value on ARM crates using the package name, version,
+crate name, type and enabled features. It leaves build scripts, host tools,
+dependency paths and output filenames alone. The locked graph must have
+unique package names and versions across sources. If changing the wrapper,
+bump the `catcard_repro_v1` cache marker in the Makefile and both workflows
+or start with fresh Cargo targets.
+
+To compare a checkout to its mk3 CI artifact, use Python 3, rustup and make.
+Run the following from the repository root in a clean checkout.
+
+```sh
+rustup toolchain install --profile minimal
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+unset CATCARD_VERSION
+make mk3 SHIP=1
+shasum -a 256 out/catcard-mk3.dfu
+cmp out/catcard-mk3.dfu /path/to/catcard-mk3-multichain.dfu
+```
+
+`make SHIP=1` sets the wrapper automatically. For the full release matrix
+follow the workflow, including the app builds, with these settings before
+running Cargo in either workspace.
+
+```sh
+export RUSTC_WRAPPER="$PWD/tools/arm_rustc.py"
+export RUSTFLAGS="-D warnings --cfg catcard_repro_v1"
+```
+
+For historical tags, use the toolchain and build instructions from that tag.
+In particular, the macOS mismatch observed on `v7.0.0-alpha3` with Rust 1.98.1
+predates this wrapper.
 
 CI builds (not only tags) now take `SOURCE_DATE_EPOCH` from their commit, so each CI
 image's header timestamp says when its code was committed.
