@@ -471,8 +471,8 @@ mod tests {
 
     #[test]
     fn every_word_is_lowercase_ascii() {
-        // The seed derivation feeds these bytes to HMAC directly, so anything
-        // non-ASCII would require NFKD normalisation we do not implement.
+        // The seed derivation feeds the English mnemonic to HMAC directly.
+        // Only the passphrase goes through NFKD normalization.
         for w in all() {
             assert!(w.is_ascii(), "{w} is not ASCII");
             assert!(

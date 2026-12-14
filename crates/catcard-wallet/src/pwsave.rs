@@ -26,7 +26,7 @@
 //! entries, each:
 //!   xfp    the fingerprint of the wallet the passphrase opens    4 bytes, in clear
 //!   nonce  fresh per entry, from the protocol DRBG                12 bytes
-//!   len    the passphrase's length, 1..=100                       1 byte
+//!   len    UTF-8 length in bytes, 1..=100                         1 byte
 //!   ct     AES-256-GCM of the passphrase's bytes                  len bytes
 //!   tag    GCM tag over ct, with AAD = magic || xfp || len       16 bytes
 //! ```
@@ -48,7 +48,7 @@ use crate::KeyWork;
 
 /// The first six bytes of the file.
 pub const MAGIC: &[u8; 6] = b"CATPP1";
-/// The longest passphrase saved: stock's limit, and the typing screen's.
+/// Maximum UTF-8 bytes saved, before BIP-39 normalization.
 pub const MAX_PASSPHRASE: usize = 100;
 /// The most entries one file holds. A list screen has to show them all by fingerprint.
 pub const MAX_ENTRIES: usize = 16;
@@ -81,8 +81,7 @@ pub enum Error {
     NoSuchEntry,
     /// The buffer cannot hold the result.
     BufferTooSmall,
-    /// A passphrase that cannot be saved: empty, over [`MAX_PASSPHRASE`], or not ASCII
-    /// (the only passphrases [`crate::bip39`] stretches).
+    /// Empty, or over [`MAX_PASSPHRASE`] bytes.
     BadPassphrase,
     /// The tag did not check: a different seed's key, or a damaged entry.
     WrongKey,
@@ -108,7 +107,7 @@ pub struct Entry<'a> {
 }
 
 impl Entry<'_> {
-    /// How many characters the passphrase has.
+    /// Length in bytes of the original UTF-8 passphrase.
     pub fn len(&self) -> usize {
         self.ct.len()
     }
@@ -207,7 +206,7 @@ pub fn append(
     nonce: &[u8; NONCE_LEN],
     passphrase: &str,
 ) -> Result<usize, Error> {
-    if passphrase.is_empty() || passphrase.len() > MAX_PASSPHRASE || !passphrase.is_ascii() {
+    if passphrase.is_empty() || passphrase.len() > MAX_PASSPHRASE {
         return Err(Error::BadPassphrase);
     }
     let file_len = len.min(file.len());
@@ -297,8 +296,8 @@ pub fn open(entry: &Entry<'_>, key: &FileKey, out: &mut [u8]) -> Result<usize, E
         buf.zeroize();
         return Err(Error::WrongKey);
     }
-    // What was sealed was ASCII; anything else means the file was not made here.
-    if !buf.is_ascii() {
+    // Preserve the input bytes. BIP-39 normalizes each time the seed is derived.
+    if core::str::from_utf8(buf).is_err() {
         buf.zeroize();
         return Err(Error::WrongKey);
     }
@@ -444,13 +443,29 @@ mod tests {
         assert_eq!(len, one + HEAD_LEN + 5 + TAG_LEN);
     }
 
-    /// What cannot be saved: nothing, too much, non-ASCII, a seventeenth entry, a buffer
+    #[test]
+    fn preserves_utf8_at_the_byte_limit() {
+        let k = key(9);
+        let mut file = [0u8; FILE_MAX];
+        let mut pw = "é".repeat(MAX_PASSPHRASE / 2);
+        let len = append(&mut file, 0, &k, [0; 4], &nonce(1), &pw).unwrap();
+        let mut out = [0; MAX_PASSPHRASE];
+        let n = open(&entry(&file[..len], 0).unwrap(), &k, &mut out).unwrap();
+        assert_eq!(text(&out, n), pw);
+        pw.push('!');
+        assert_eq!(
+            append(&mut file, len, &k, [0; 4], &nonce(2), &pw),
+            Err(Error::BadPassphrase)
+        );
+    }
+
+    /// What cannot be saved: nothing, too much, a seventeenth entry, a buffer
     /// with no room, or a file that is not one of these.
     #[test]
     fn what_is_refused() {
         let k = key(6);
         let mut file = [0u8; FILE_MAX];
-        for bad in ["", "caf\u{e9}", "x".repeat(MAX_PASSPHRASE + 1).as_str()] {
+        for bad in ["", "x".repeat(MAX_PASSPHRASE + 1).as_str()] {
             assert_eq!(
                 append(&mut file, 0, &k, [0; 4], &nonce(0), bad),
                 Err(Error::BadPassphrase)

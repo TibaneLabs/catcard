@@ -90,6 +90,11 @@ genuinely independent of that source — see [`CLEANROOM.md`](CLEANROOM.md).
   on the Q1. BIP-85 generates words, XPRV, WIF, password and hex children. The words,
   XPRV and WIF children can be put in force. The key vault uses stock's format, so
   keys saved by either firmware are readable by the other.
+- **BIP-39 passphrases.** On Q1, imported Secure Notes passwords can contain Unicode.
+  The device accepts up to 100 UTF-8 bytes and applies NFKD normalization for
+  seed derivation. Keypad entry and the ckcc `pass` command remain ASCII.
+  Keep the original spelling for card locks and encryption, which use the
+  original bytes. Check the wallet fingerprint and first address before use.
 - **Addresses.** An explorer over all four single-sig types, accounts and both chains,
   with QR codes; the account and the starting index typed rather than stepped to; a
   derivation path of your own, shown in every type it could be spent as; a CSV of index,

@@ -87,7 +87,7 @@ each step landed, then what is left.
 | Standard | Stock | CatCard | Where / what is left |
 |---|---|---|---|
 | BIP-32 | ✅ | ✅ | `catcard-wallet::bip32`, all official vectors |
-| BIP-39 | ✅ | ➖ | words and passphrase ✅ (`bip39`, `crate::passphrase`; untested on hardware); a non-ASCII passphrase is **refused** (`Error::PassphraseNotAscii`) rather than NFKD-normalised -- the NFKD commit was reverted (`d082b6b`) |
+| BIP-39 | ✅ | ✅ | English words and UTF-8 passphrases with Unicode 17.0.0 NFKD normalization. Host-tested with the Unicode conformance suite and independent seed vectors. Untested on hardware. |
 | BIP-43/44/49/84 | ✅ | ✅ | paths, addresses, accounts and both chains; the coin type follows the network in force (`0663d2d`) |
 | BIP-45/48 (multisig paths) | ✅ | ✅ | cosigner origins parsed; `ccxp` export writes the `m/45h` and `m/48h/.../{1h,2h}` keys (`multisig::export`); untested on hardware |
 | BIP-67 sorted multisig | ✅ | ✅ | `sortedmulti` default; `multi()` only under Multisig → Unsorted Multisig? (`cat_msunsorted`); BIP-383's vectors pass |
@@ -119,7 +119,7 @@ each step landed, then what is left.
 | Seed XOR split and join | ✅ | ✅ | 2--4 parts, deterministic or from the TRNGs; a part can be typed, this device's seed, or a Seed Vault entry (`crate::seedxor`, `seedxor::Join`); untested on hardware |
 | Codex32: generate, import, Shamir split, recover, derive shares | ✅ (v5.6.3 / 1.5.3Q) | 🟡 | Import → Codex32 on a blank device (stored or for the session), Derive → Codex32 otherwise (`crate::codex32`): a generated `ms1` seed comes from the same collection and draw as New (`newseed::gather_and_draw`) and is group-quizzed; a split draws its identifier and free shares from the entropy pool, never the DRBG, and checks it recombines before showing a share; recover / derive take typed, file or (Q1) QR strings and Save & Exit into the master's `c32_shares` (left out of backups); a stored `ms1` writes `c32`. Missing: dice-only Generate, Calculate Checksum, NFC in/out, the signature file beside an exported share; owner entropy is offered, not mandatory (`docs/ENTROPY.md`); untested on hardware |
 | BIP-85 | ✅ | ✅ | as §1; words, XPRV and WIF children can be put in force |
-| BIP-39 passphrase | ✅ | ✅ | Settings → Passphrase, RAM only; Save to card / Restore saved / delete in `catcard-passphrases.bin` under a key only these words make (`pwsave`, `680d6a8`); NFKD is the ➖ in §1; untested on hardware |
+| BIP-39 passphrase | ✅ | ✅ | Up to 100 UTF-8 bytes before normalization. On Q1, Secure Notes can supply imported Unicode text. Keypad entry and ckcc `pass` remain ASCII. Save, restore and delete encrypted entries in `catcard-passphrases.bin`. Untested on hardware. |
 | Temporary seeds, Seed Vault, Lock Down Seed | ✅ | ✅ | Derive → Import key (words, XPRV, WIF, TAPSIGNER, Coldcard backup) and New words for the session; Key vault (`crate::vault`, stock's `seeds` format); Danger zone → Seed tools → Lock down seed |
 | View seed words, SeedQR | ✅ | ✅ | Danger zone → Seed tools → View words (xprv or WIF where there are no words); SeedQR Standard and Compact out and back in on the Q1, both shapes' vectors host-tested |
 | Destroy seed | ✅ | ✅ | Danger zone → Seed tools → Destroy seed |

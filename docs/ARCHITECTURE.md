@@ -161,8 +161,28 @@ catcard-image build
   → DfuSe wrapper
 ```
 
-The 16 KB below `_stext` is currently mostly fill. Packing `.rodata` into it is a later
-optimisation; it costs nothing today.
+The signed bytes between the interrupt vectors and the header hold the BIP-39
+Unicode decomposition table. The linker places `.nfkd` after `.vector_table`
+and rejects overlap with the header. The rescue image omits wallet code.
+
+### BIP-39 passphrases
+
+The English mnemonic already satisfies NFKD. The wallet normalizes the UTF-8
+passphrase when feeding the PBKDF2 salt. It streams the expansion and only
+buffers consecutive combining marks for stable canonical ordering. The table
+generator checks that 100 slots suffice for every device input up to 100 bytes.
+The wallet API returns an error on a longer run and leaves the seed untouched.
+ASCII passphrases follow the original direct path.
+
+To regenerate and check the tables, use the official Unicode 17.0.0
+[`UnicodeData.txt`](https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt) and
+[`NormalizationTest.txt`](https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt).
+Both inputs have pinned SHA-256 digests. Firmware builds use the checked-in tables.
+
+```sh
+python3 tools/nfkd.py UnicodeData.txt
+NFKD_TEST="$PWD/NormalizationTest.txt" cargo test --release -p catcard-wallet nfkd_conformance -- --ignored
+```
 
 ## Testing
 

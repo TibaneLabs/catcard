@@ -100,9 +100,8 @@ pub fn digest(message: &str) -> Result<[u8; 32], Error> {
     if message.len() > MAX_MESSAGE {
         return Err(Error::TooLong { len: message.len() });
     }
-    // Printable ASCII only: the same reasoning as refusing a non-NFKD passphrase. A
-    // verifier that treats the bytes differently checks something else, and the owner sees
-    // no difference on screen.
+    // A signed message must match the bytes shown on screen. Unlike a BIP-39
+    // passphrase, a message has no agreed normalization step.
     if !message.bytes().all(|b| (0x20..0x7f).contains(&b)) {
         return Err(Error::NotPrintable);
     }

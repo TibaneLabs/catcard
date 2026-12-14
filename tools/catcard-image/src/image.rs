@@ -430,6 +430,24 @@ mod tests {
     }
 
     #[test]
+    fn table_between_vectors_and_header_is_preserved_and_signed() {
+        let table = include_bytes!("../../../crates/catcard-wallet/src/bip39/nfkd.dat");
+        for board in catcard_board::spec::ALL {
+            let mut flash = fake_flash(0x5000);
+            let end = 0x400 + table.len();
+            assert!(end <= HEADER_OFFSET);
+            flash[0x400..end].copy_from_slice(table);
+            let mut img = assemble(flash, &opts(board)).unwrap();
+            sign_image(&mut img, sign::DEV_PRIVKEY_PEM, 0).unwrap();
+            assert_eq!(&img[0x400..end], table);
+            ensure_installable(board, &img).unwrap();
+            assert!(verify(&img).unwrap().signature_ok);
+            img[end - 1] ^= 1;
+            assert!(!verify(&img).unwrap().signature_ok);
+        }
+    }
+
+    #[test]
     fn a_modified_image_fails_verification() {
         let mut img = assemble(fake_flash(0x5000), &opts(&MK3)).unwrap();
         sign_image(&mut img, sign::DEV_PRIVKEY_PEM, 0).unwrap();

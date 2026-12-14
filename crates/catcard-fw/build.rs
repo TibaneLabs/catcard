@@ -21,9 +21,8 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR is always set"));
     let m = &board.memory;
 
-    // `.text` starts after the header block. Everything from the vector table up to
-    // 0x4000 is left to the fill byte, and `catcard-image` writes the 128-byte header
-    // into the gap at FW_HEADER_OFFSET after linking.
+    // `.text` starts after the header block. `catcard-image` writes the 128-byte
+    // header at FW_HEADER_OFFSET after linking.
     let text_offset = FW_HEADER_OFFSET + FW_HEADER_SIZE;
 
     let script = format!(
@@ -60,7 +59,21 @@ fn main() {
         bl_end = m.bl_sram_base + m.bl_sram_len,
     );
 
-    fs::write(out.join("memory.x"), script).expect("writing memory.x");
+    // The digest covers all bytes before the header. Use that space after
+    // the interrupt vectors for the BIP-39 decomposition table. Keep the
+    // header itself free and leave the reset handler at its usual address.
+    // The rescue image does not use the wallet and needs no table.
+    let nfkd = format!(
+        "SECTIONS {{
+             .nfkd : {{ *(.rodata.*CATCARD_NFKD_MAP*) }} > FLASH
+         }} INSERT AFTER .vector_table;
+         ASSERT(ADDR(.nfkd) + SIZEOF(.nfkd) <= ORIGIN(FLASH) + {FW_HEADER_OFFSET:#X},
+                \"BIP-39 table overlaps the signed firmware header\");
+         ASSERT(SIZEOF(.nfkd) > 0 || {rescue}, \"BIP-39 table missing from .nfkd\");",
+        rescue = u8::from(env::var_os("CARGO_FEATURE_RESCUE").is_some()),
+    );
+    // memory.x is included before link.x collects all remaining .rodata.
+    fs::write(out.join("memory.x"), script + &nfkd).expect("writing memory.x");
 
     // Pin the callgate bounce buffer to the very base of SRAM1.
     //

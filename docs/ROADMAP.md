@@ -80,9 +80,8 @@ remaining differences from stock.
 ## M5 — Wallet (Bitcoin)
 
 - [x] BIP-39: wordlist, mnemonic ↔ entropy, passphrase
-- [ ] NFKD normalisation, so non-ASCII passphrases work. `Mnemonic::to_seed` currently
-      **refuses** them rather than deriving a seed that diverges from every other
-      wallet. Needs a normalisation table, or a decision to restrict passphrases.
+- [x] BIP-39 passphrase NFKD normalization, tested against Unicode 17.0.0.
+      Device input is capped at 100 UTF-8 bytes before normalization.
 - [x] BIP-32 derivation over secp256k1 (constant-time; audit the crate choice)
 - [x] Address Explorer for P2PKH, P2WPKH, P2SH-P2WPKH and P2TR
 - [x] Transaction parsing (borrowed, allocation-free) and BIP-143 segwit v0 sighash

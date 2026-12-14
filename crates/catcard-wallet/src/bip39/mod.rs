@@ -21,12 +21,11 @@
 //!
 //! BIP-39 specifies NFKD normalisation of both the phrase and the passphrase. The
 //! English wordlist is pure ASCII, for which NFKD is the identity, so phrases are fine.
-//! Passphrases are not: an unnormalised non-ASCII passphrase yields a *different seed*
-//! from every other wallet, which is a silent fund-loss bug.
-//!
-//! Rather than diverge quietly, [`Mnemonic::to_seed`] refuses a non-ASCII passphrase
-//! with [`Error::PassphraseNotAscii`]. See `docs/ROADMAP.md`.
+//! The salt uses the NFKD form of the UTF-8 passphrase, including compatibility
+//! decomposition, Hangul and canonical ordering of combining marks. All device
+//! inputs (up to 100 bytes before normalization) fit the fixed scratch buffer.
 
+mod nfkd;
 pub mod wordlist;
 
 #[cfg(test)]
@@ -65,9 +64,8 @@ pub enum Error {
     UnknownWord { position: usize },
     /// The phrase parses but its checksum is wrong — a typo or a transcription error.
     BadChecksum,
-    /// Passphrase contains non-ASCII bytes, which need NFKD normalisation we do not
-    /// implement. Refused rather than silently deriving a divergent seed.
-    PassphraseNotAscii,
+    /// The decomposed passphrase contains over 100 consecutive non-starters.
+    TooManyCombiningMarks,
 }
 
 #[cfg(feature = "std")]
@@ -86,10 +84,9 @@ impl core::fmt::Display for Error {
                 write!(f, "word {} is not in the wordlist", position + 1)
             }
             Error::BadChecksum => write!(f, "phrase checksum does not match"),
-            Error::PassphraseNotAscii => write!(
-                f,
-                "non-ASCII passphrases need NFKD normalisation, which is not implemented"
-            ),
+            Error::TooManyCombiningMarks => {
+                write!(f, "too many consecutive combining marks in passphrase")
+            }
         }
     }
 }
@@ -368,6 +365,9 @@ impl Mnemonic {
     /// `PBKDF2-HMAC-SHA512(phrase, "mnemonic" || passphrase, 2048)`. The passphrase is
     /// the "25th word": a different one yields a completely different, equally valid
     /// wallet, and there is no way to tell a wrong one from a right one.
+    /// The passphrase is NFKD normalized. More than 100 consecutive non-starters
+    /// after decomposition returns [`Error::TooManyCombiningMarks`] and leaves
+    /// `out` untouched. There is no limit on the length of an ASCII passphrase.
     ///
     /// This runs 2048 HMAC-SHA512 rounds and takes on the order of a second on this
     /// hardware; it is not something to call in a UI loop.
@@ -419,30 +419,25 @@ impl Stretch {
         passphrase: &str,
         _kw: &crate::KeyWork,
     ) -> Result<Self, Error> {
-        if !passphrase.is_ascii() {
-            return Err(Error::PassphraseNotAscii);
-        }
-
-        // HMAC hashes keys longer than its block size, so the phrase has to be
-        // contiguous. The salt does not — it is fed with `update`.
-        let mut phrase = [0u8; MAX_PHRASE_LEN];
-        let len = mnemonic.render(&mut phrase);
-
-        // U1 = PRF(P, salt || INT_32_BE(1))
-        let mut mac = HmacSha512::new(&phrase[..len]);
-        mac.update(SALT_PREFIX);
-        mac.update(passphrase.as_bytes());
-        mac.update(&1u32.to_be_bytes());
-        let u: [u8; SEED_LEN] = mac.finalize();
-
-        // dkLen == hLen, so there is exactly one block: DK = U1 ^ U2 ^ ... ^ Uc.
-        Ok(Self {
-            phrase,
-            len,
-            u,
-            acc: u,
+        // Keep the rendered mnemonic in the zeroizing state even if normalization fails.
+        let mut stretch = Self {
+            phrase: [0; MAX_PHRASE_LEN],
+            len: 0,
+            u: [0; SEED_LEN],
+            acc: [0; SEED_LEN],
             left: PBKDF2_ROUNDS - 1,
-        })
+        };
+        stretch.len = mnemonic.render(&mut stretch.phrase);
+
+        // U1 = PRF(P, salt || INT_32_BE(1)). Stream the salt to allow expansion
+        // well beyond the device input limit without truncating the passphrase.
+        let mut mac = HmacSha512::new(&stretch.phrase[..stretch.len]);
+        mac.update(SALT_PREFIX);
+        nfkd::normalize(passphrase, |part| mac.update(part))?;
+        mac.update(&1u32.to_be_bytes());
+        stretch.u = mac.finalize();
+        stretch.acc = stretch.u;
+        Ok(stretch)
     }
 
     /// Rounds still to run; zero once the seed is ready.
@@ -741,27 +736,59 @@ mod tests {
     }
 
     #[test]
-    fn a_stretch_refuses_the_same_passphrases_to_seed_does() {
+    fn unicode_passphrases_use_nfkd_before_stretching() {
+        // Independent Python unicodedata.normalize("NFKD", passphrase) followed by
+        // hashlib.pbkdf2_hmac("sha512", mnemonic, b"mnemonic" + normalized, 2048).
         let kw = crate::KeyWork::host();
-        let m = Mnemonic::from_entropy(&unhex(VECTORS[0].0), &kw).unwrap();
-        assert!(Stretch::begin(&m, "pässwörd", &kw).is_err());
+        let m = Mnemonic::from_entropy(&[0; 16], &kw).unwrap();
+        let mut seed = [0; SEED_LEN];
+        let expanded = format!("{}a", "\u{fdfa}".repeat(33)); // 100 bytes become 1090
+        for (passphrase, expected) in [
+            (
+                "pässwörd",
+                "f159596e1a257152783ecca3910131fb6496ae4616d76f9b4e060d0e2fead51e2ab2af2c4bb340ce6c683466324af2654b9e31bc05c93ad05025c46a83424485",
+            ),
+            (
+                "㍍ガバヴァぱばぐゞちぢ十人十色",
+                "ba553eedefe76e67e2602dc20184c564010859faada929a090dd2c57aacb204ceefd15404ab50ef3e8dbeae5195aeae64b0def4d2eead1cdc728a33ced520ffd",
+            ),
+            (
+                "각㌀ﾊﾟⅣ𝛑Á\u{323}",
+                "df9934886a50543484e13cf092e7e1d958d3b24217eb122b096634a712136bd8143092ab2cc31bca53af10eadb37d4304af82ef860cf609bfb36280aa1a9a314",
+            ),
+            (
+                expanded.as_str(),
+                "6cc2c4c3e79b7771fcc46603972ead04559f3064d2e7c59c32f2cc930d90f34ccc84993804b5125fa7317d27ecaed64728d3600aa31fc86897be7f33e8e1e64d",
+            ),
+        ] {
+            m.to_seed(passphrase, &mut seed, &kw).unwrap();
+            assert_eq!(hex(&seed), expected);
+        }
     }
 
     #[test]
-    fn non_ascii_passphrase_is_refused_not_mangled() {
-        // Deriving an unnormalised seed here would diverge from every other wallet
-        // and lose funds silently. Refusing is the safe behaviour until NFKD exists.
-        let m = Mnemonic::from_entropy(&unhex(VECTORS[0].0), &crate::KeyWork::host()).unwrap();
-        let mut seed = [0u8; SEED_LEN];
+    fn normalization_never_truncates() {
+        // U+0344 decomposes to two non-starters, filling all 100 scratch slots.
+        let kw = crate::KeyWork::host();
+        let m = Mnemonic::from_entropy(&[0; 16], &kw).unwrap();
+        let mut marks = "\u{344}".repeat(50);
+        let mut seed = [0; SEED_LEN];
+        m.to_seed(&marks, &mut seed, &kw).unwrap();
         assert_eq!(
-            m.to_seed("pässwörd", &mut seed, &crate::KeyWork::host()),
-            Err(Error::PassphraseNotAscii)
+            hex(&seed),
+            "adb234c520e7865be5a8d3945f9627c0935364e286e8264fe0efa9b3920394433684a796cdb6d643ea95cad78c6eee42f56c5fb0559f5292b465582b69fc0a75"
         );
+        let before = seed;
+        marks.push('\u{301}');
+        assert!(matches!(
+            Stretch::begin(&m, &marks, &kw),
+            Err(Error::TooManyCombiningMarks)
+        ));
         assert_eq!(
-            m.to_seed("日本語", &mut seed, &crate::KeyWork::host()),
-            Err(Error::PassphraseNotAscii)
+            m.to_seed(&marks, &mut seed, &kw),
+            Err(Error::TooManyCombiningMarks)
         );
-        assert_eq!(seed, [0u8; SEED_LEN], "seed written despite refusal");
+        assert_eq!(seed, before);
     }
 
     // -- properties --------------------------------------------------------------
