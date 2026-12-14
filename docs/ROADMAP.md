@@ -1,10 +1,13 @@
 # Roadmap
 
-Ordered by dependency, not by ambition. Each milestone ends with something testable.
+These milestones follow the original development order. A tick means the code
+exists. For device and emulator results, see [hardware validation](VALIDATION.md)
+and the [changelog](../CHANGELOG.md). [Feature parity](PARITY.md) covers the
+remaining differences from stock.
 
 ## Done
 
-- Workspace, three-board abstraction, generated linker scripts
+- Workspace, board tables for mk3, mk4, mk5 and Q1, generated linker scripts
 - Signed image format: header, double-SHA256 digest, secp256k1 signing, DfuSe
 - `catcard-image`: build / sign / verify / info / dfuse / boards
 - Entropy accumulator, SP 800-90B health tests, HMAC-DRBG ([`ENTROPY.md`](ENTROPY.md))
@@ -22,22 +25,15 @@ Ordered by dependency, not by ambition. Each milestone ends with something testa
 - SPI, SSD1306 driver, 8x8 font, text rendering, debounced keypad scanning
 - SPI-NOR driver; authenticated, power-fail-safe settings store
 - Panic handler that hands SRAM wiping to callgate 3
-- 374 host tests, clippy clean on host and thumb
-
-**Nothing below the crypto has run on hardware.** See
-[`VALIDATION.md`](VALIDATION.md).
+- Rust host tests (`cargo t --locked`) and board checks (`make lint`)
 
 ## M1 — Prove it runs
 
-Largely done under `../coldcard-emu`, against the real Mk4 bootloader binary: the image
-is accepted, the callgate works, the entropy pool reaches 832 bits from all three TRNGs,
-the panel initialises and the selftest screen renders. See
-[`VALIDATION.md`](VALIDATION.md) — including why emulator agreement is not the same as
-hardware confirmation.
-
-- [ ] Install a dev-signed image on real hardware ([`FLASHING.md`](FLASHING.md))
-- [ ] Confirm `CATCARD_BOOT_STATUS` shows the TRNG alive and the entropy policy met
-- [ ] Confirm the MSI range, then program the PLL (`HARDWARE-OPEN-ITEMS.md`)
+- [x] Install a dev-signed image on real hardware ([`FLASHING.md`](FLASHING.md))
+- [x] Confirm the TRNG and entropy policy on the mk4 selftest screen
+      ([first hardware boot](VALIDATION.md#first-boot-on-real-mk4-hardware--confirmed))
+- [x] Read the clock configuration inherited from the bootloader
+      ([SYSCLK and PLL](HARDWARE-OPEN-ITEMS.md#sysclk--pll-configuration--resolved))
 - [x] Panic handler that wipes SRAM before halting (delegates to callgate 3, which can
       clear memory it is not running out of)
 
@@ -47,50 +43,34 @@ hardware confirmation.
 
 - [x] SPI driver
 - [x] SSD1306 driver over `catcard-ui::Framebuffer` (mk3/mk4)
-- [x] Text rendering: an 8x8 bitmap font, no floating point, no `core::fmt`
-- [x] Selftest screen replacing `selftest::park`
+- [x] Text rendering and selftest screen
 - [x] Boot splash with the cat logo and a progress bar, drawn as init proceeds
 - [x] Numpad matrix scan with debounce, scan order shuffled from `domain::UI`
 - [x] Feed keypress timing into the pool as `Source::UserTiming`
 
-Everything ticked above is written but **unvalidated** — no hardware yet. The SPI
-pin assignments and the panel's SPI instance are inferred (see
-`HARDWARE-OPEN-ITEMS.md`), so the first validation step is confirming the panel
-lights up at all.
-
-**Exit:** a device shows text and responds to keys. This is where development stops
-being blind.
-
-The selftest screen echoes the last key pressed, so the keypad map and the debounce can
-both be checked on hardware without a debugger.
+**Exit:** a device shows text and responds to keys.
 
 ## M3 — Storage
 
 - [x] SPI-NOR driver: `RDID`, read, page program, 4 KB sector erase
-- [x] Settings store: authenticated, two-slot, with a defined recovery path from a
-      torn write
-- [ ] Confirm the CS/SCK pins and the part's size (`HARDWARE-OPEN-ITEMS.md`) — until
-      then neither can be wired to a board
-- [ ] Derive the settings key from the secure element (currently a caller parameter)
+- [x] Per-wallet settings keys and slot storage. The mk3 uses SPI-NOR sectors,
+      mk4/mk5 and Q1 use LittleFS. See [settings](SECRETS-AND-SETTINGS.md).
 - [ ] Rollback resistance: bind the settings sequence to an SE monotonic counter, so
       physical access cannot restore an older *authentic* slot
-- [ ] microSD over SDMMC, FAT32 read/write
+- [x] microSD over SDMMC, FAT32 read/write
 
 **Exit:** settings survive a power cycle; files can be read from and written to a card.
 
 ## M4 — Secrets
-
-No longer blocked: the entry address is read from the bootloader's info table.
-Everything below now needs hardware rather than more specification.
 
 - [x] `gate 18` sequencing: setup / login / fetch_secret, with attempts and the brick
       modelled (`catcard-pin`). `setup` confirmed against the real mk4 bootloader under
       the emulator — a blank secure element reports `PA_IS_BLANK` and the device says so
 - [x] PIN entry UX, including anti-phishing words (`gate 16`). The suffix is refused
       until the words have been shown, which is the only thing that makes them a defence
-- [ ] `login` / `fetch_secret` against a device that actually has a PIN set
-- [ ] Seed generation from `EntropyPool`, stored via `gate 18/3`
-- [ ] Secure-element entropy via `gate 26` into the pool (code already written)
+- [x] PIN login and stored wallet retrieval
+- [x] Seed generation from `EntropyPool`, stored via `gate 18/3`
+- [x] Secure-element entropy via `gate 26` into the pool on mk4, mk5 and Q1
 - [ ] Genuine light; brick and duress handling (both are transparent by design — a
       caller cannot tell a duress login from a real one, and the brickme PIN destroys
       the pairing secret, so `-105 I_AM_BRICK` must be handled everywhere)
@@ -104,24 +84,16 @@ Everything below now needs hardware rather than more specification.
       **refuses** them rather than deriving a seed that diverges from every other
       wallet. Needs a normalisation table, or a decision to restrict passphrases.
 - [x] BIP-32 derivation over secp256k1 (constant-time; audit the crate choice)
-- [x] Address derivation and display: P2PKH, P2WPKH, P2SH-P2WPKH, P2TR all encode in
-      `catcard-wallet`; the on-device Address Explorer (main menu, `Addresses`) walks the BIP-84 receive
-      chain, and seed import/restore reconstructs a wallet from a typed phrase
+- [x] Address Explorer for P2PKH, P2WPKH, P2SH-P2WPKH and P2TR
 - [x] Transaction parsing (borrowed, allocation-free) and BIP-143 segwit v0 sighash
-- [ ] BIP-341 taproot sighash
-- [ ] PSBT (BIP-174) parse, validate, sign, serialise
+- [x] BIP-341 taproot key-path sighash
+- [x] PSBT v0 and v2 (BIP-174, BIP-370) parse, validate, sign, serialise
 - [x] Deterministic nonces (RFC 6979); ECDSA with low-S, DER encoding, and BIP-340
       Schnorr for taproot
-- [ ] Multisig and output descriptors
-- [ ] BIP-85 derived child seeds
+- [x] Multisig and output descriptors
+- [x] BIP-85 derived child seeds
 
 **Exit:** the device signs a testnet transaction correctly.
-
-Design note for this milestone: CatCard is intended to support chains beyond Bitcoin,
-including ed25519 ones (see "Multi-chain" below). Nothing here should be built in a way
-that assumes secp256k1 is the only curve — but the multi-chain design itself is not
-settled yet, so M5 ships Bitcoin and leaves the seams rather than speculating on an
-abstraction.
 
 ## M6 — Host connectivity
 
@@ -133,54 +105,29 @@ abstraction.
       replaces the vendor-class/MS OS 2.0 plan — see [`USB.md`](USB.md) for why, and for
       why WebUSB stays addable beside it
 - [x] Our own framing and command set (`catcard-usb`), host-tested
-- [ ] The bootloader's side of the install is not yet observed: the emulator stops when
-      the guest requests a system reset, so the run ends at `AIRCR.SYSRESETREQ` with the
-      recovery header published. Everything up to that point is confirmed
-- [ ] `IDLE_PAUSE_CYCLES` is measured rather than understood — no pause delivers no
-      reports at all, 4,000 cycles is as bad as none, 66,000 works. Revisit on hardware
-- [ ] mk3: no PSRAM, so staging goes to SPI-NOR. Pins confirmed (SCK=PB10, MOSI=PC3,
-      MISO=PC2, CS=PB9 GPIO) and the staging layout confirmed (image from offset 0, header
-      @0x3F80, trailing "done" header @firmware_length, keep image+header below nvstore at
-      0xE0000); what remains is wiring `catcard-flash` to the mk3 bus and the write path
-- [ ] Authenticated encryption and replay resistance over the framing
+- [x] CCID alongside HID ([phone app integration](PHONE-APP.md))
+- [ ] Document the timing requirement behind the measured `IDLE_PAUSE_CYCLES`
+- [x] Paired, encrypted wallet commands ([USB](USB.md))
 - [x] Host tooling enough to drive it: `tools/usbclient.py`
-- [x] Self-upgrade, end to end. Confirmed twice under the emulator: our own 256 KB
-      dev-signed image, and **Coldcard 5.4.5 (987 KB, production key)** — CatCard
-      installing stock firmware back onto the device, which is the case that matters
-      because it is the one a user needs when they want out
-- [ ] mk3 self-upgrade: SPI-NOR pins and staging layout both confirmed; needs the SPI-NOR
-      write path wired and a firmware-receive path (write image + primary header, then the
-      trailing header last for crash-safety)
+- [x] USB upgrades. The mk3 stages images in SPI-NOR, mk4/mk5 and Q1 use PSRAM
+      (`crates/catcard-fw/src/staging.rs`).
 
 **Exit:** a firmware update over USB, approved on the device.
 
-## Multi-chain — shape settled, chains not yet built
+## Multi-chain
 
-**One firmware, no per-coin apps.** Unlike a Ledger-style app loader, a CatCard build
-carries every chain it supports and nothing else. Chains are cargo features, so a
-Bitcoin-only firmware is a distinct artefact with the other chains' parsers *absent from
-the image* — that is the difference between a smaller product and a smaller attack
-surface, and it is why the option is worth having.
-
-`catcard_wallet::chain` is the registry: curve, derivation scheme, SLIP-44 coin type per chain,
-plus the two guards that one-firmware-many-chains needs. CI builds and tests every
-feature combination, because feature-gated code rots silently.
+`catcard_wallet::chain` specifies the curve, derivation scheme and SLIP-44 coin
+type for each chain. CI tests the Bitcoin-only and multichain configurations.
 
 - [x] Chain registry, compile-time selection, build tag
-- [ ] Ethereum (M8), Solana, and their address/signing stacks
-- [ ] Capability report over the transport, so a host can see what a build carries
-
-### The original notes, still current
-
-CatCard aims to support coins beyond Bitcoin, including ed25519 chains, **with
-non-hardened (soft) derivation**. The design is open; this section records only what is
-already known to constrain it, so M5 does not paint us into a corner.
+- [x] Ethereum and Solana address derivation and transaction signing on
+      multichain mk4/mk5 and Q1
+- [x] `HostInfo` reports the commands and chains available to a paired host
 
 ### Non-hardened ed25519
 
-SLIP-0010 is hardened-only, but that is a property of SLIP-0010, not of ed25519.
-**BIP32-Ed25519** (Khovratovich & Law, 2017 — the scheme Cardano uses) supports soft
-derivation, and it is what CatCard needs to support.
+Solana uses hardened-only SLIP-0010. A future Cardano implementation would need
+**BIP32-Ed25519** (Khovratovich & Law, 2017), which also supports soft derivation.
 
 It works by keeping the private key as the *expanded* scalar pair `(kL, kR)` rather than
 the 32-byte seed, which makes the keyspace linear enough to tweak:
@@ -229,30 +176,20 @@ generously (order 2^20 levels), but it is not unlimited the way BIP-32 is.
 - **Unaffected:** the firmware image signature is secp256k1 and fixed by the bootloader.
   Nothing about multi-chain support touches it.
 
-## M8 — Ethereum, for wallet-extension support
-
-Serving MetaMask means an EVM signing stack, which shares only the curve with the
-Bitcoin path. Costed as its own milestone rather than treated as extra commands.
-
-- [ ] Keccak-256
-- [ ] EIP-55 address checksumming; `m/44'/60'` derivation
-- [ ] EIP-155 and EIP-1559 transaction encoding, and on-screen presentation of what is
-      actually being authorised — a contract call is not a payment, and must not look
-      like one
-- [ ] EIP-712 typed-data hashing, with the domain shown, not just the struct
-- [ ] Recoverable `(r, s, v)` signatures
-- [ ] A Keyring Snap plus its companion page, since Snaps cannot reach WebUSB or WebHID
-      directly
-
-Weigh the QR route first for Q1: MetaMask supports UR/EIP-4527 hardware wallets today
-with no MetaMask changes and no USB, and it keeps the device air-gapped.
-
 ## M7 — Q1
 
-- [ ] Identify the LCD controller and resolution
-- [ ] ST77xx driver, colour framebuffer
-- [ ] QWERTY keyboard scan (10x6 matrix; pins are in the board table)
-- [ ] QR camera, decoding, SeedQR
+- [x] 320×240 ST7789 display driver and colour framebuffer
+- [x] QWERTY keyboard scan
+- [x] QR scanner and SeedQR
+
+## M8 — Ethereum, for wallet-extension support
+
+- [x] Keccak-256 and EIP-55 address checksums
+- [x] EIP-155 and EIP-1559 transaction review and signing
+- [x] EIP-712 typed data with the domain displayed
+- [x] Recoverable `(r, s, v)` signatures
+- [ ] A Keyring Snap plus its companion page, since Snaps cannot reach WebUSB or WebHID
+      directly
 
 ## Ongoing
 
@@ -264,7 +201,7 @@ with no MetaMask changes and no USB, and it keeps the device air-gapped.
 - **Entropy estimation from real captures**, to replace the conservative credit rates
   with measured ones. The tooling is in (`DebugTrng`, `tools/trng_capture.py`,
   `tools/trng_assess.py`; `ENTROPY.md` "Measuring the sources"); the captures are not.
-- **SP 800-90B start-up test at boot**: enforced at New wallet today; boot waits on
-  `Debug -> TRNG startup test` passing on hardware (`ENTROPY.md`).
+- **SP 800-90B start-up test at boot**: New wallet enforces the startup test.
+  Validate it on hardware before adding the same requirement to boot (`ENTROPY.md`).
 - **Constant-time review** of every comparison and arithmetic path that touches key
   material.

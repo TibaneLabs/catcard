@@ -18,10 +18,11 @@ already passed. `.github/workflows/release.yml` then:
    runs `catcard-image verify`, and attaches each `.dfu`;
 4. checks all twelve are there, attaches `SHA256SUMS` and publishes the release.
 
-To rebuild an existing tag -- a shape was missing, or an upload failed -- run the
-workflow by hand: `gh workflow run release.yml -f tag=v7.0.0-alpha1`. It builds the
-tag's code with the default branch's workflow and the tagged commit's timestamp, so
-images already attached come out byte-identical, and it refreshes the release notes.
+To rebuild an existing tag, run `gh workflow run release.yml -f tag=v7.0.0-alpha1`
+with the desired tag. This uses the default branch's workflow and the tagged commit's
+code and timestamp. It replaces existing assets of the same name and refreshes the
+release notes. Record the original checksums first. Changes to the workflow, build
+host or stable toolchain can change the images.
 
 The tag's suffix is folded to fit the header: `v7.0.0-alpha1` is stamped `7.0.0a1`
 (`alpha` -> `a`, `beta` -> `b`, `rc` -> `r`). The firmware reports the same string on
@@ -29,13 +30,12 @@ screen and over USB: the build reads it from `CATCARD_VERSION` (`crate::VERSION`
 refuses to compile if it is longer than 7 characters. `make <board> VERSION=...` sets
 both the same way.
 
-The header timestamp is the tagged commit's time (`SOURCE_DATE_EPOCH`), so rebuilding the
-tag reproduces its digests, and a later tag on a later commit always carries a later
-timestamp.
+The header timestamp is the tagged commit's time (`SOURCE_DATE_EPOCH`). Compare it
+with the previous release before tagging.
 
-The workflow covers steps 1-5 and 8-9 of the checklist below. Steps 6 (a second machine)
-and 7 (the project key) stay manual, and a release is not a final release until they are
-done.
+CI and the release workflow cover the automated build and verification steps below.
+The workflow publishes `.dfu` files and `SHA256SUMS`. Hardware checks, a second build
+host, project signatures and publication of the raw `.bin` files remain manual.
 
 ```sh
 git tag -a v7.0.0-alpha1 -m "CatCard 7.0.0-alpha1" && git push origin v7.0.0-alpha1
@@ -48,15 +48,13 @@ the person who ran the compiler. The pieces already in place:
 
 - `rust-toolchain.toml` pins the toolchain channel and target.
 - `Cargo.lock` is committed.
-- `SOURCE_DATE_EPOCH` sets the header timestamp; with it set, two builds of the same
-  tree produce byte-identical images.
+- `SOURCE_DATE_EPOCH` sets the header timestamp. CI checks that two builds on the
+  same runner produce byte-identical images.
 - `catcard-image` prints the digest it signed, so a rebuild can be checked against a
   published release without access to any key.
-- Nothing that reaches the output bytes depends on the ambient environment. In
-  particular there is no `rustflags` table in `.cargo/config.toml`: setting `RUSTFLAGS`
-  makes cargo ignore that table entirely, so anything in it would produce one binary
-  locally and a different one under CI. The linker script is emitted from
-  `catcard-fw/build.rs`, which `RUSTFLAGS` cannot override. CI asserts both properties.
+- CI compares builds with and without `RUSTFLAGS="-D warnings"`. The firmware
+  linker script is supplied by `catcard-fw/build.rs`, so setting `RUSTFLAGS` leaves
+  the board's memory layout in place.
 
 Still open:
 
@@ -80,12 +78,12 @@ Two signatures, for two different questions.
 else. Every CatCard build is signed with it, because it is the only bootloader key slot
 available to third parties. It is public, so it proves nothing about origin.
 
-**A CatCard project key** answers "did this come from the CatCard project?" That key is
-not in this repository and must never be. It signs the release artefacts out of band —
-a detached signature over the `.bin` and its digest, published alongside.
+**A CatCard project key** would establish provenance. Keep it out of this repository
+and use it out of band to sign the `.bin` and its digest. Current pre-releases
+carry only the public developer signature.
 
-Users verifying a release should check the project signature. The device cannot: it only
-knows the six keys compiled into its bootloader, and none of them are ours.
+When available, verify the project signature on the host. The device only knows
+the six keys compiled into its bootloader, and none of them are ours.
 
 ## Version and timestamp
 
@@ -111,26 +109,23 @@ See [`FLASHING.md`](FLASHING.md#--high-water).
 
 ## Checklist
 
-1. `cargo t` and `cargo clippy --workspace --all-targets` clean
-2. `cargo fw-<board>-ship` (or `make <board> SHIP=1`) for every board. **Not** the plain
-   `cargo fw-<board>`: that is the bench build, whose default features include key
-   injection (a host can press the keys, including the one that approves an install) and
-   the memory monitor (a host can read the seed out of RAM). The `-ship` aliases pass
-   `--no-default-features`, leaving only the board.
-3. Prove the crutches are absent from what step 2 produced, three ways, because the
-   feature list is the thing being checked and cannot vouch for itself:
+1. Run `make test lint` and check the commit passed CI.
+2. Build the twelve variants in `.github/workflows/release.yml` with
+   `--no-default-features` and the tagged commit's `SOURCE_DATE_EPOCH`. The
+   workflow adds `tss` on mk4/mk5 and Q1, plus `multichain` and `games` as selected.
+   The `cargo fw-<board>-ship` aliases build a single board with only its board feature.
+3. Check that the USB bench features are absent.
    - `strings -a target/thumbv7em-none-eabihf/release/catcard-fw | grep -niE
-     'debug_mem|inject_key|injected|debug memory monitor is enabled'` prints nothing.
-     This is the check CI's *No debug monitor, no key injection* step runs
-     (`.github/workflows/ci.yml`); a bench build trips it by a couple of dozen lines.
-   - Booted, the selftest screen's continue line carries no `[USB KEYS]` and no
-     `[KEYS MEM]` marker (`crates/catcard-fw/src/selftest.rs`).
-   - Over USB, `Identify`'s capability byte (`tools/usbclient.py hid`) has none of
-     `KEY_INJECTION`, `UNLOCK_PIN` or `DEBUG_MEM` set (`catcard_usb::caps`); `UPGRADE`
-     and `UPGRADE_PACKED` are the only bits a release should show.
-4. Build with `SOURCE_DATE_EPOCH` set; record the digest
-5. `catcard-image verify --board <board>` on each artefact; the `install_flags` line
-   shows `(HIGH_WATER)` only if [`--high-water`](#--high-water) was meant
+     'debug_mem|inject_key|injected|debug memory monitor is enabled|trngcap:'`
+     should print nothing, as in CI.
+   - On hardware, `Identify` (`tools/usbclient.py hid`) should show none of
+     `KEY_INJECTION`, `UNLOCK_PIN` or `DEBUG_MEM`. Pairing and host wallet capabilities
+     can appear alongside upgrade support. A bench build advertises the two recovery
+     bits only in the recovery loop, so also check the ELF as above.
+4. Record the digest of each image.
+5. Run `catcard-image verify <image.bin> --board <board>` on each image. Check
+   that `install_flags` shows `(HIGH_WATER)` only if [`--high-water`](#--high-water)
+   was intended.
 6. Reproduce the build on a second machine; digests must match
 7. Sign the artefacts with the project key
 8. Publish `.bin`, `.dfu`, digests, project signatures, and the `SOURCE_DATE_EPOCH` used

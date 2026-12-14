@@ -8,9 +8,9 @@ MIT licensed. Copyright © 2026 Karpeles Lab Inc.
 > **Status: runs on real hardware, not ready for funds.** Dev-signed images install and
 > run on every board -- mk3, mk4, mk5 and Q1. The device boots, logs in against the real
 > secure element, generates and stores a seed, reads a settings store that stock firmware
-> wrote, and takes its own firmware upgrades over USB. Signing, multisig and the Q1's QR
-> and NFC transports are written and covered by host tests against the standards' own
-> vectors, but have not been exercised end to end on a device.
+> wrote, and takes its own firmware upgrades over USB. The [changelog](CHANGELOG.md)
+> records which message signing paths have run on bench devices. Transaction signing,
+> multisig and the Q1's QR and NFC transports still need end-to-end device testing.
 >
 > Do not put funds on a device running this. Keep the words of any seed you let it
 > store, and expect to reinstall stock firmware.
@@ -68,9 +68,8 @@ genuinely independent of that source — see [`CLEANROOM.md`](CLEANROOM.md).
   32 GB. Reading covers FAT12, FAT16, FAT32 and exFAT, the format most large cards come
   with, and Format writes FAT16, FAT32 or exFAT to suit the card's size, so a new card
   needs no reformatting on a computer first.
-- **Optional multichain support.** One firmware, no per-coin apps to install. Chains are
-  a build option, so a Bitcoin-only image has the other chains' code *absent*, not just
-  hidden — a smaller attack surface, not only a smaller menu. With `MULTICHAIN=1` the
+- **Optional multichain support.** One firmware covers all enabled chains. A Bitcoin-only
+  build omits the other chains' code. In a multichain build (the default for `make`) the
   registry covers Bitcoin, Ethereum, Solana, Litecoin, Bitcoin Cash, Dogecoin, Tron,
   Monacoin, Namecoin and Electra Protocol, each with its own derivations and address
   formats. A multichain build also signs the unified opt-in signature hash
@@ -88,10 +87,9 @@ genuinely independent of that source — see [`CLEANROOM.md`](CLEANROOM.md).
   passphrase; Import key, which takes words, an XPRV or a WIF key in for the session
   without touching the stored one; Seed XOR split and join; Codex32 (BIP-93) generate,
   import, Shamir split, recover and derive shares; SeedQR, shown and scanned back
-  on the Q1; BIP-85 children (words, XPRV,
-  WIF, password,
-  hex), where the words, XPRV and WIF children can be put in force; a key vault in
-  stock's own format, so keys saved by either firmware are readable by the other.
+  on the Q1. BIP-85 generates words, XPRV, WIF, password and hex children. The words,
+  XPRV and WIF children can be put in force. The key vault uses stock's format, so
+  keys saved by either firmware are readable by the other.
 - **Addresses.** An explorer over all four single-sig types, accounts and both chains,
   with QR codes; the account and the starting index typed rather than stepped to; a
   derivation path of your own, shown in every type it could be spent as; a CSV of index,
@@ -99,18 +97,20 @@ genuinely independent of that source — see [`CLEANROOM.md`](CLEANROOM.md).
   chains' formats on a multichain build.
 - **Signing.** PSBT (v0 and BIP-370 v2, handed back in the version it came in) signing
   for single-sig (P2PKH, P2SH-P2WPKH, P2WPKH, bare P2PK and P2TR key path) and
-  registered multisig, with the fee shown and capped, change proven by re-deriving it,
-  and a warning on change parked on an unusual path. Messages too: typed or read off a
+  registered multisig. The device displays and checks the fee when it can verify
+  the input amounts. It marks the fee unknown when it cannot. It re-derives change
+  and warns about unusual change paths. Messages too: typed or read off a
   text file, signed the legacy way or under BIP-322, and a signed file checked against
   the address it names.
-- **Transfer.** USB HID, microSD (browse, format, import, export), firmware upgrade from
-  either, and on the Q1 a QR scanner with BBQr and BC-UR. The NFC tag carries three
-  things: a fully signed transaction goes out as a link, and a phone that taps the device
-  is what sends it -- this hardware has no network of its own; an address from the
-  explorer goes out as a `bitcoin:` URI a phone can pay to; and a transaction a phone
-  writes to the tag comes in to the same signing screen the card and the camera use.
+- **Transfer.** USB HID, a smart-card interface for phones, microSD (browse, format,
+  import, export) and firmware upgrades from USB or microSD. The Q1 scans BBQr and,
+  on multichain builds, BC-UR. A phone can read a signed transaction link or a
+  `bitcoin:` payment URI from the NFC tag. A transaction written to the tag opens
+  the same review screen as a transaction from the card or camera.
 - **Storage.** An authenticated, power-fail-safe settings store, compatible with the one
   stock writes: a device that has run stock keeps its settings, notes and seed vault.
+- **Security key.** Optional FIDO2 and U2F over USB. On mk4, mk5 and Q1, keep the
+  [passkey backup](docs/FIDO.md#backing-passkeys-up) as well as the seed.
 - **Danger zone.** View the words of the key in force, destroy the seed, or lock a
   loaded key down as the stored one — each labelled at every step.
 
@@ -120,7 +120,7 @@ Stock feature by stock feature, with what is left: [`docs/PARITY.md`](docs/PARIT
 
 | board | MCU | firmware base | status |
 |---|---|---|---|
-| `mk3` | STM32L496RG | `0x0800_8000` | runs; no settings medium wired yet (SPI-NOR) |
+| `mk3` | STM32L496RG | `0x0800_8000` | runs, uses SPI-NOR for settings and upgrade staging |
 | `mk4` | STM32L4S5xx | `0x0802_0000` | runs; installs over USB |
 | `mk5` | STM32L4S5xx | `0x0802_0000` | runs; same image as mk4, which the header claims for both |
 | `q1` | STM32L4S5xx | `0x0802_0000` | runs; colour screen, keyboard, QR scanner, PSRAM |
@@ -138,19 +138,19 @@ the boot path; see [`docs/VALIDATION.md`](docs/VALIDATION.md).
 ## Build
 
 ```sh
-make                  # dev images for every board, into out/
-make q1               # just the Q1        -> out/catcard-q1.{bin,dfu}
-make mk4-mk5          # one image, both boards
-make q1 MULTICHAIN=1  # every chain the registry knows, not just Bitcoin
-make q1 SHIP=1        # a real release: the USB debug crutches stripped
-make test lint        # host tests / clippy, as CI runs them
+make                  # multichain dev images for every board in out/
+make q1               # just the Q1 -> out/catcard-q1.{bin,dfu}
+make mk4-mk5          # one image for both boards
+make q1 BITCOIN=1     # Bitcoin only
+make q1 SHIP=1        # omit USB bench features, games and threshold signing
+make test lint        # host tests, formatting, project checks and Clippy
 ```
 
-A default build carries the bench crutches — a USB recovery loop (hold CANCEL at
-power-on) in which a host can approve an install, and a peek/poke/jsr memory monitor — because that is how the device is driven while the firmware is being
-built out. **`SHIP=1` is what strips them**, and nothing else should ever be given to
-someone else: `usb-debug-mem` reads the seed and the PIN out of RAM and runs arbitrary
-code. See [`docs/USB.md`](docs/USB.md).
+Each `make` build replaces the previous files for that board. **Keep default builds
+on bench devices.** They include host control in USB recovery (hold CANCEL at
+power-on), raw TRNG capture and a memory monitor with access to the seed and PIN.
+Use `SHIP=1` to strip these features. See [`docs/USB.md`](docs/USB.md) and
+[`docs/RELEASING.md`](docs/RELEASING.md) for the published build options.
 
 `catcard-image` flattens the ELF, writes the 128-byte header at offset `0x3F80`, pads
 to a 512-byte multiple, signs the double-SHA256 digest with the published developer
@@ -169,27 +169,27 @@ image for the connected device, checks it, and offers it to the device over USB.
 To handle the files yourself, take them from a release:
 
 **[Releases →](https://github.com/TibaneLabs/catcard/releases)** — the newest is at the
-top. Each carries the twelve signed `.dfu` files described below and a `SHA256SUMS` to
-check them against, and stays downloadable. (Releases are marked pre-release while
-CatCard is alpha, so GitHub's "latest release" link skips them; use the list.)
+top. Each carries twelve signed `.dfu` files and a `SHA256SUMS` to check them against.
+GitHub's "latest release" link skips pre-releases, so use the list.
 
-For something newer than the last release, CI builds **every shape on every push** and
-attaches the same signed `.dfu` files to the run:
+For something newer, CI builds all twelve variants on each push to `master` and
+attaches signed `.dfu` files to the run.
 
 **[Latest builds →](https://github.com/TibaneLabs/catcard/actions/workflows/ci.yml?query=branch%3Amaster+is%3Asuccess)**
 — open the newest green run and scroll to **Artifacts** at the bottom of the summary
 page. Each one downloads as a zip holding one `.dfu`.
 
-Twelve of them, named `catcard-<board>-<chains>[-games]`:
+Release and CI filenames differ. In both, `<board>` is `mk3`, `mk4-mk5` or `q1`.
+The optional `-games` adds Block Mine and Block Cutter, plus Flappy Cat on Q1.
 
-| | |
-|---|---|
-| board | `mk3`, `mk4-mk5` (one image serves both), `q1` |
-| chains | `bitcoin`, or `multichain` for every chain the registry knows |
-| `-games` | the same image with Flappy Cat in it |
+| Build | Release file | CI file |
+|---|---|---|
+| Multichain | `catcard-<board>[-games]-<version>.dfu` | `catcard-<board>-multichain[-games].dfu` |
+| Bitcoin only | `catcard-<board>-bitcoin[-games]-<version>.dfu` | `catcard-<board>-bitcoin[-games].dfu` |
 
-So `catcard-q1-multichain` is the Q1 build most people want, and `catcard-mk4-mk5-bitcoin`
-is a Bitcoin-only mk4 or mk5.
+For example, `catcard-q1-7.0.0-beta1.dfu` is multichain. The corresponding CI
+artifact is `catcard-q1-multichain`. Published mk4/mk5 and Q1 images include
+[threshold signing](docs/TSS.md) starting with 7.0.0-beta1.
 
 Two things to know before flashing one:
 
@@ -206,6 +206,8 @@ yourself, or use a newer run.
 
 ```
 crates/
+  catcard-app        services for bundled apps
+  catcard-backup     wallet backup and restore
   catcard-board      board tables: memory maps, pin assignments, peripheral presence
   catcard-fwhdr      signed image header + the digest the bootloader verifies
   catcard-callgate   bootloader callgate ABI (PIN, secrets, SE entropy, DFU)
@@ -213,9 +215,15 @@ crates/
   catcard-wallet     mnemonics, HD derivation, encodings, addresses, transactions,
                      PSBT review, multisig, descriptors, and the chain registry
   catcard-sign       deterministic ECDSA (RFC 6979) and BIP-340 Schnorr
+  catcard-evm        Ethereum transaction and calldata parsing
+  catcard-solana     Solana transactions and instructions
+  catcard-tss        threshold signing
+  catcard-fido       FIDO2 and U2F security key
   catcard-pin        the login sequence over callgate 18
   catcard-upgrade    staging and validating a firmware image
-  catcard-usb        HID transport framing, descriptors, control transfers
+  catcard-usb        HID and CCID transports, pairing, descriptors, control transfers
+  catcard-nfc        NFC tag and message formats
+  catcard-png        streaming PNG decoder
   catcard-qr         the Q1's QR scanner protocol
   catcard-bbqr       BBQr: a payload split across QR codes, as stock writes them
   catcard-bcur       BC-UR: the same, plus the registry items wallets exchange
@@ -232,6 +240,7 @@ crates/
   catcard-fw         the firmware binary
 tools/
   catcard-image      build, sign, verify and package images
+  tss-member/        simulate threshold signing members on the host (test wallets only)
   artgen/            turn art into the indexed and deflated forms the firmware draws
   fontgen/           turn fonts into the tables the renderer walks
   reference/         independent reference implementations used to cross-check crypto
@@ -241,8 +250,9 @@ keys/
   dev-privkey.pem    the published Coldcard developer key (public by design)
 ```
 
-Everything except `catcard-fw` builds and tests on the host, which is where the
-correctness-critical logic lives.
+`cargo t --locked` runs the Rust host tests in the main workspace. It excludes
+`catcard-fw` and `catcard-kernel`, which require the Cortex-M target. The bundled
+apps have their own workspace in `apps/`.
 
 ## Documentation
 
@@ -257,7 +267,14 @@ correctness-critical logic lives.
 | [`docs/PARITY.md`](docs/PARITY.md) | every stock feature, whether CatCard has it, and the order the gaps close |
 | [`docs/HARDWARE-OPEN-ITEMS.md`](docs/HARDWARE-OPEN-ITEMS.md) | unknowns, and what would settle each |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | the hardware bring-up plan, in running order |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | what is next, in order |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | development milestones and open work |
+| [`docs/APPS.md`](docs/APPS.md) | bundled apps |
+| [`docs/BITCAN.md`](docs/BITCAN.md) | seed words as BitCan glyphs |
+| [`docs/FIDO.md`](docs/FIDO.md) | security key, passkeys and backups |
+| [`docs/KEY-TELEPORT.md`](docs/KEY-TELEPORT.md) | Q1 transfers between devices |
+| [`docs/TSS.md`](docs/TSS.md) | threshold wallets |
+| [`docs/PHONE-APP.md`](docs/PHONE-APP.md) | USB integration for phone apps |
+| [`docs/RESCUE.md`](docs/RESCUE.md) | Q1 rescue image for bench use |
 | [`docs/KERNEL.md`](docs/KERNEL.md) | the task kernel and what runs under it |
 | [`docs/PSRAM.md`](docs/PSRAM.md) | the Q1's PSRAM: what owns it and the write rules |
 | [`docs/CALLGATE-DMA.md`](docs/CALLGATE-DMA.md) | driving the panel by DMA around a blocking callgate |
@@ -269,6 +286,6 @@ correctness-critical logic lives.
 
 Read `CLEANROOM.md` first — it is the constraint everything else follows from. New
 hardware facts must cite a source and carry a confidence tag; anything unconfirmed
-belongs in `docs/HARDWARE-OPEN-ITEMS.md` as well as in the code. `make test lint` is
-what CI runs; a change to the boot path needs a word about how it was tried on a device
-that cannot be recovered if it hangs.
+belongs in `docs/HARDWARE-OPEN-ITEMS.md` as well as in the code. Run `make test lint`
+locally. CI also builds and verifies the image variants. For boot changes, document
+how you tested on hardware that cannot be recovered if it hangs.

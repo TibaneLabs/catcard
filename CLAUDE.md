@@ -24,21 +24,18 @@ PSBT, secp256k1, DfuSe/UM0391, USB), and permissively licensed crates.
 ## Build and test
 
 ```sh
-cargo t          # host tests, every crate but catcard-fw
-cargo fw-mk3     # or fw-mk4 / fw-q1
-cargo clippy --workspace --all-targets
+cargo t --locked # Rust host tests, excluding catcard-fw and catcard-kernel
+make test lint   # Rust and Python tests, formatting, project checks and Clippy
+cargo fw-mk3     # bench ELF, also fw-mk4 / fw-mk5 / fw-q1
 ```
 
 `catcard-fw` needs `--target thumbv7em-none-eabihf` and exactly one board feature; the
 aliases in `.cargo/config.toml` handle both.
 
-Full pipeline check:
+Build, package and verify the shared mk4/mk5 image without the USB bench features.
 
 ```sh
-cargo fw-mk4 && cargo run -p catcard-image -- build \
-  target/thumbv7em-none-eabihf/release/catcard-fw \
-  --board mk4 --version 7.0.0 --bin out/x.bin --dfu out/x.dfu \
-  && cargo run -p catcard-image -- verify out/x.bin --board mk4
+make mk4-mk5 SHIP=1 && cargo run -p catcard-image -- verify out/catcard-mk4-mk5.bin --board mk5
 ```
 
 ## Conventions that matter here
@@ -56,8 +53,7 @@ must also be listed in `docs/HARDWARE-OPEN-ITEMS.md`.
 
 **Do not guess an unknown into a constant.** Unknowns are `Option`, or a `bool` flag
 next to the value (`SpiBus::pins_confirmed`), so downstream code has to acknowledge
-them. `BoardSpec::callgate_entry` is `None` on every board and that is correct — filling
-it in with a plausible address would be worse than not compiling.
+them. Read the callgate entry at runtime through `catcard_callgate::entry`.
 
 **Bound every wait.** No unbounded `while !ready {}`. A dead peripheral must produce an
 error, not a hang.
@@ -110,12 +106,10 @@ When changing it:
 
 ## Current state
 
-Boot path runs: clock → TRNG → entropy pool → policy check, then parks. No display,
-keypad, storage, USB, or wallet logic. `docs/ROADMAP.md` has the order.
-
-The callgate is wired up end to end (entry discovery + the real register convention), so
-M4 needs hardware rather than more specification. `docs/HARDWARE-OPEN-ITEMS.md` lists
-what is still unknown; nothing there blocks wallet work.
+The normal boot path runs through the splash and entropy checks to login. The firmware
+includes the UI, wallet, storage and USB tasks. See `README.md` for the feature list,
+`CHANGELOG.md` for release test coverage and `docs/VALIDATION.md` for hardware and
+emulator results. `docs/HARDWARE-OPEN-ITEMS.md` tracks the remaining hardware questions.
 
 **Two traps in `catcard-callgate`:**
 
