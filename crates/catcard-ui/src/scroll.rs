@@ -4,7 +4,7 @@
 //! a note line and then packed a single body font into what was left. That wasted the note
 //! line when unused, allowed only one font size, clipped long lines, and scrolled a whole
 //! line at a time. This replaces them with a list of [`Line`]s, each carrying its own font
-//! [`Size`], [`Align`], a `sensitive` flag (the ragged right-margin marker), and an
+//! [`Size`], [`Align`], a [`Style`], and an
 //! optional `menu_item` id. A [`ScrollView`] lays them out top to bottom, scrolls by the
 //! pixel so a line can be half-visible at an edge, and -- for menus -- moves a cursor over
 //! the selectable lines and draws the selected one as an inverted bar.
@@ -34,6 +34,20 @@ pub enum Align {
     Left,
     Center,
 }
+
+/// Line treatment, shared by the logical line and all its continuations.
+/// A single byte keeps the fixed-capacity view small on the OLED boards.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Style {
+    Normal,
+    /// Draw the ragged right-margin marker when a [`Scramble`] is set.
+    Secret,
+    /// Emphasise the warning on colour screens. Keep the warning in words too.
+    Warning,
+}
+
+/// Palette index for warning lines.
+pub const WARNING: Level = 14;
 
 /// The faces and spacing a board draws documents with.
 #[derive(Copy, Clone)]
@@ -151,9 +165,7 @@ pub struct Line<'a> {
     pub text: &'a str,
     pub size: Size,
     pub align: Align,
-    /// Draw the ragged sensitive-line marker over this line (needs a [`Scramble`] on the
-    /// view).
-    pub sensitive: bool,
+    pub style: Style,
     /// `Some(id)` makes the line selectable; the id is what [`ScrollView::selected`]
     /// returns. Titles, prose and wrap continuations are `None`.
     pub menu_item: Option<u32>,
@@ -178,7 +190,7 @@ impl<'a> Line<'a> {
             text,
             size: Size::Body,
             align: Align::Left,
-            sensitive: false,
+            style: Style::Normal,
             menu_item: None,
             wrap: false,
             icon: None,
@@ -193,7 +205,7 @@ impl<'a> Line<'a> {
             text,
             size: Size::Title,
             align: Align::Center,
-            sensitive: false,
+            style: Style::Normal,
             menu_item: None,
             wrap: false,
             icon: None,
@@ -208,7 +220,7 @@ impl<'a> Line<'a> {
             text,
             size: Size::Body,
             align: Align::Left,
-            sensitive: false,
+            style: Style::Normal,
             menu_item: Some(id),
             wrap: false,
             icon: None,
@@ -237,7 +249,13 @@ impl<'a> Line<'a> {
 
     /// Mark this line secret, so the view draws its ragged right-margin marker.
     pub const fn secret(mut self) -> Self {
-        self.sensitive = true;
+        self.style = Style::Secret;
+        self
+    }
+
+    /// Emphasise a warning in a review.
+    pub const fn warning(mut self) -> Self {
+        self.style = Style::Warning;
         self
     }
 
@@ -272,7 +290,7 @@ pub struct VisualLine<'a> {
     pub text: &'a str,
     pub size: Size,
     pub align: Align,
-    pub sensitive: bool,
+    pub style: Style,
     pub menu_item: Option<u32>,
     pub icon: Option<&'a Bitmap>,
     pub mark: Option<Mark<'a>>,
@@ -360,7 +378,7 @@ fn wrap_into<'a>(lines: &[Line<'a>], width: usize, fonts: &Fonts<'_>, out: &mut 
                 text: line.text,
                 size: line.size,
                 align: line.align,
-                sensitive: line.sensitive,
+                style: line.style,
                 menu_item: line.menu_item,
                 icon: line.icon,
                 mark: line.mark,
@@ -380,7 +398,7 @@ fn wrap_into<'a>(lines: &[Line<'a>], width: usize, fonts: &Fonts<'_>, out: &mut 
                 text: head,
                 size: line.size,
                 align: line.align,
-                sensitive: line.sensitive,
+                style: line.style,
                 // Only the head keeps the id and icon: continuation lines are neither
                 // selectable nor re-iconed.
                 menu_item: if first { line.menu_item } else { None },
@@ -842,7 +860,13 @@ pub fn render<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>) {
         }
 
         let selected = view.cursor == Some(i);
-        let ink = if selected { PAPER } else { INK };
+        let ink = if selected {
+            PAPER
+        } else if vl.style == Style::Warning && fonts.colour {
+            WARNING
+        } else {
+            INK
+        };
         if selected {
             // The selected row is an inverted bar with everything knocked out of it.
             fill_band(canvas, top, lh, h);
@@ -899,7 +923,7 @@ pub fn render<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>) {
 
         // Sensitive-line marker: a ragged strip in the right gutter over the line's height,
         // never reaching the text. Same geometry and per-row lengths as the pager's.
-        if let (true, Some(sc)) = (vl.sensitive, view.scramble) {
+        if let (Style::Secret, Some(sc)) = (vl.style, view.scramble) {
             let text_right = fonts.margin + width_of(face, vl.text);
             let space = face.advance(b' ');
             let right_end = arrow_x.saturating_sub(space);
@@ -907,7 +931,10 @@ pub fn render<C: Canvas + ?Sized>(canvas: &mut C, view: &ScrollView<'_>) {
             // Carry the strip through the inter-line gap when the next line is also
             // secret, so the ragged bar is continuous down a block of words rather than
             // broken by a blank row between each.
-            let next_secret = view.lines.get(i + 1).is_some_and(|n| n.sensitive);
+            let next_secret = view
+                .lines
+                .get(i + 1)
+                .is_some_and(|n| n.style == Style::Secret);
             let bleed = if next_secret { fonts.gap } else { 0 };
             if room >= 2 {
                 for r in 0..lh + bleed {

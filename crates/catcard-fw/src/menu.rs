@@ -9137,34 +9137,10 @@ pub(crate) fn scroll_choice_with_hint(
     // document scrolls above it: a review nobody has told the reader how to answer is one
     // they answer by guessing. Until the end has been on screen ENTER only pages, and the
     // label says that too.
-    #[cfg(feature = "board-q1")]
-    let foot = display::FONTS.small.line_height() + 8;
-    #[cfg(feature = "board-q1")]
-    view.set_height(display::SCREEN_H.saturating_sub(foot));
     loop {
         #[cfg(feature = "board-q1")]
-        display::draw(ui.panel, |c| {
-            use catcard_ui::canvas::Canvas as _;
-            use catcard_ui::icons::draw_key_hint;
-            {
-                let mut band = catcard_ui::canvas::Inset::band(c, 0, foot);
-                catcard_ui::scroll::render(&mut band, view);
-            }
-            let (w, top) = (c.width(), c.height().saturating_sub(foot));
-            c.fill_rect(0, top, w, foot, 0);
-            c.fill_rect(0, top, w, 1, display::STRIP_INK);
-            let small = display::FONTS.small;
-            let y = top + 5;
-            let enter = if view.at_end() { at_end } else { "more" };
-            let x = draw_key_hint(c, small, display::FONTS.margin, y, display::CONFIRM, enter);
-            draw_key_hint(
-                c,
-                small,
-                x + 3 * small.advance(b' '),
-                y,
-                display::CANCEL,
-                "reject",
-            );
+        display::draw_with(ui.panel, &catcard_ui::q1::REVIEW_PALETTE, |c| {
+            catcard_ui::q1::review(c, view, at_end);
         });
         #[cfg(not(feature = "board-q1"))]
         display::draw(ui.panel, |c| catcard_ui::scroll::render(c, view));

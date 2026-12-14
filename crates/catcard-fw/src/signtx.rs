@@ -1859,12 +1859,30 @@ fn review_page(
     struct Text {
         text: heapless::String<72>,
         cut: bool,
+        small: bool,
+        warning: bool,
     }
     impl Text {
         const fn new() -> Self {
             Self {
                 text: heapless::String::new(),
                 cut: false,
+                small: false,
+                warning: false,
+            }
+        }
+        #[cfg(feature = "board-q1")]
+        fn columns(
+            &mut self,
+            label: core::fmt::Arguments<'_>,
+            value: &str,
+            size: catcard_ui::scroll::Size,
+        ) {
+            let mut name = heapless::String::<40>::new();
+            if name.write_fmt(label).is_err()
+                || catcard_ui::q1::columns(self, &name, value, size).is_err()
+            {
+                self.cut = true;
             }
         }
         fn as_str(&self) -> &str {
@@ -1891,15 +1909,12 @@ fn review_page(
         return Page::Answered(false);
     };
     let texts = &mut *held;
-    let mut small: heapless::Vec<bool, LINES> = heapless::Vec::new();
     // A line with no room is a page that cannot be shown whole, and is not shown.
-    let lost = core::cell::Cell::new(false);
-    let say = |texts: &mut heapless::Vec<Text, LINES>,
-               small_v: &mut heapless::Vec<bool, LINES>,
-               text: Text,
-               is_small: bool| {
-        if text.cut || texts.push(text).is_err() || small_v.push(is_small).is_err() {
-            lost.set(true);
+    let mut lost = false;
+    let mut say = |mut text: Text, small: bool| {
+        text.small = small;
+        if text.cut || texts.push(text).is_err() {
+            lost = true;
         }
     };
 
@@ -1907,8 +1922,27 @@ fn review_page(
         let mut amount = heapless::String::<AMOUNT_LEN>::new();
         btc(summary.sending, &mut amount);
         let mut line = Text::new();
+        #[cfg(not(feature = "board-q1"))]
         let _ = write!(line, "Sending {amount}");
-        say(texts, &mut small, line, false);
+        #[cfg(feature = "board-q1")]
+        line.columns(
+            format_args!("Sending"),
+            &amount,
+            catcard_ui::scroll::Size::Body,
+        );
+        say(line, false);
+        #[cfg(feature = "board-q1")]
+        {
+            amount.clear();
+            btc(summary.change, &mut amount);
+            let mut line = Text::new();
+            line.columns(
+                format_args!("Change"),
+                &amount,
+                catcard_ui::scroll::Size::Body,
+            );
+            say(line, false);
+        }
 
         // The fee, or that there is none to state. A foreign input priced on the host's
         // word alone -- a coinjoin's -- leaves the fee unknown, and "unknown" is what
@@ -1919,36 +1953,50 @@ fn review_page(
         if summary.fee_known {
             let mut amount = heapless::String::<AMOUNT_LEN>::new();
             btc(summary.fee, &mut amount);
-            let _ = write!(
-                line,
-                "Fee {amount} ({}%){}",
-                summary.fee_percent,
-                if summary.fee_warn { " HIGH" } else { "" }
+            let high = if summary.fee_warn { " HIGH" } else { "" };
+            line.warning = summary.fee_warn;
+            #[cfg(not(feature = "board-q1"))]
+            let _ = write!(line, "Fee {amount} ({}%){high}", summary.fee_percent);
+            #[cfg(feature = "board-q1")]
+            line.columns(
+                format_args!("Fee {}%{high}", summary.fee_percent),
+                &amount,
+                catcard_ui::scroll::Size::Body,
             );
-            say(texts, &mut small, line, false);
+            say(line, false);
         } else {
+            line.warning = true;
+            #[cfg(not(feature = "board-q1"))]
             let _ = write!(line, "Fee UNKNOWN");
-            say(texts, &mut small, line, false);
+            #[cfg(feature = "board-q1")]
+            line.columns(
+                format_args!("Fee"),
+                "UNKNOWN",
+                catcard_ui::scroll::Size::Body,
+            );
+            say(line, false);
             let mut line = Text::new();
+            line.warning = true;
             let _ = write!(
                 line,
                 "{} input(s) unverified: fee cap not checked",
                 summary.unpriced
             );
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
 
         let mut line = Text::new();
         let _ = write!(line, "{} of {} inputs ours", signable, summary.inputs);
-        say(texts, &mut small, line, true);
+        say(line, true);
 
         // A computer's request signs only the keys it listed. Inputs this wallet could
         // sign with another key are left alone, and the review says how many, so a
         // transaction that comes back short of a signature is not a surprise.
         if unlisted > 0 {
             let mut line = Text::new();
+            line.warning = true;
             let _ = write!(line, "{unlisted} more of ours NOT signed: not asked for");
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
 
         // A bare P2PK input has no address to show, so the review says what it is.
@@ -1956,7 +2004,7 @@ fn review_page(
         if summary.p2pk_inputs > 0 {
             let mut line = Text::new();
             let _ = write!(line, "{} P2PK input(s)", summary.p2pk_inputs);
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
 
         // An opted-in transaction is signed under the unified message, which only the
@@ -1966,16 +2014,18 @@ fn review_page(
         #[cfg(feature = "multichain")]
         if summary.opted_in {
             let mut line = Text::new();
+            line.warning = true;
             let _ = write!(line, "OPT-IN sighash: fork only");
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
 
         // An unusual sighash type was already warned about on its own screen; the row
         // here is so the review still says it once the warning is gone.
         if summary.odd_total > 0 {
             let mut line = Text::new();
+            line.warning = true;
             let _ = write!(line, "{} input(s) NOT SIGHASH_ALL", summary.odd_total);
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
 
         // Timelocks, only when set. An absolute lock the network will not enforce --
@@ -1989,9 +2039,10 @@ fn review_page(
                 timelock::Absolute::Time(t) => write!(line, "Locktime: unix time {t}"),
             };
             if !lock.effective {
+                line.warning = true;
                 let _ = write!(line, " (INEFFECTIVE)");
             }
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
         let tx = psbt.unsigned_tx();
         let mut relatives = 0usize;
@@ -2007,7 +2058,7 @@ fn review_page(
                 }
                 timelock::Relative::Seconds(s) => write!(line, "input {input}: wait {s} s"),
             };
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
         if relatives > MAX_RELATIVE_SHOWN {
             let mut line = Text::new();
@@ -2016,7 +2067,7 @@ fn review_page(
                 "and {} more timelocked input(s)",
                 relatives - MAX_RELATIVE_SHOWN
             );
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
     }
 
@@ -2031,33 +2082,35 @@ fn review_page(
             start + shown.len(),
             summary.outputs
         );
-        say(texts, &mut small, line, true);
+        say(line, true);
     }
 
     for d in shown {
         let mut amount = heapless::String::<AMOUNT_LEN>::new();
         btc(d.amount, &mut amount);
         let mut line = Text::new();
-        let _ = write!(
-            line,
-            "{}{}{}",
-            if d.change { "change " } else { "to " },
-            amount,
-            // A P2PK output has no address; the line names the form and the next line
-            // carries the key.
-            if d.p2pk {
-                " P2PK"
-            } else if d.address_len == 0 {
-                " (no address)"
-            } else {
-                ""
-            }
+        // A P2PK output has no address. The next row carries its key.
+        let role = if d.change { "change" } else { "to" };
+        let kind = if d.p2pk {
+            " P2PK"
+        } else if d.address_len == 0 {
+            " (no address)"
+        } else {
+            ""
+        };
+        #[cfg(not(feature = "board-q1"))]
+        let _ = write!(line, "{role} {amount}{kind}");
+        #[cfg(feature = "board-q1")]
+        line.columns(
+            format_args!("#{} {role}{kind}", d.index + 1),
+            &amount,
+            catcard_ui::scroll::Size::Small,
         );
-        say(texts, &mut small, line, true);
+        say(line, true);
         if d.address_len > 0 {
             let mut line = Text::new();
             let _ = write!(line, "{}", d.address());
-            say(texts, &mut small, line, true);
+            say(line, true);
         }
         // Stock's suspicious-change warning: proven change, on a path no wallet would
         // choose. Said with the path, so the owner can see for themselves; not a
@@ -2071,47 +2124,56 @@ fn review_page(
                 .and_then(|()| d.write_path(&mut long))
                 .and_then(|()| write!(long, ": {}", why.text()));
             if written.is_err() {
-                lost.set(true);
+                return Page::TooLong;
             }
             let mut rest = long.as_str();
             while !rest.is_empty() {
                 let mut line = Text::new();
+                line.warning = true;
                 let take = row_break(rest, line.text.capacity());
                 let _ = line.write_str(&rest[..take]);
-                say(texts, &mut small, line, true);
+                say(line, true);
                 rest = &rest[take..];
             }
         }
     }
 
     let action = if last { "sign" } else { "next page" };
-    let mut line = Text::new();
-    let _ = write!(
-        line,
-        "{} {action}   {} cancel",
-        display::CONFIRM_KEY,
-        display::CANCEL_KEY
-    );
-    say(texts, &mut small, line, true);
+    // The Q1 keeps a fixed footer, including the action at the end of this page.
+    #[cfg(not(feature = "board-q1"))]
+    {
+        let mut line = Text::new();
+        let _ = write!(
+            line,
+            "{} {action}   {} cancel",
+            display::CONFIRM_KEY,
+            display::CANCEL_KEY
+        );
+        say(line, true);
+    }
 
     let mut doc: heapless::Vec<Line, { LINES + 1 }> = heapless::Vec::new();
     let _ = doc.push(Line::title("Sign transaction"));
-    for (i, text) in texts.iter().enumerate() {
+    for text in texts.iter() {
         let mut l = Line::body(text.as_str());
-        if small[i] {
+        if text.small {
             l = l.small();
+        }
+        #[cfg(feature = "board-q1")]
+        if text.warning {
+            l = l.warning();
         }
         // Every row may wrap. A row too wide for the panel is otherwise cut at its right
         // edge -- an amount's last digits, or "HIGH" after a fee -- and still counts as
         // shown; wrapped, a word wider than the row is split rather than lost.
         l = l.wrapped();
-        lost.set(lost.get() || doc.push(l).is_err());
+        lost |= doc.push(l).is_err();
     }
 
     let mut view = ScrollView::build(&doc, display::SCREEN_W, display::SCREEN_H, display::FONTS);
     // Every line, or none: a page short of its end would scroll to what looks like its end
     // and offer the key that signs what was cut off.
-    if lost.get() || !view.whole() {
+    if lost || !view.whole() {
         return Page::TooLong;
     }
     Page::Answered(menu::scroll_choice_with_hint(ui, &mut view, action))

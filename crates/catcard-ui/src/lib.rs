@@ -28,6 +28,7 @@ pub mod menu;
 pub mod nav;
 pub mod pager;
 pub mod pinentry;
+pub mod q1;
 pub mod qwerty;
 pub mod scramble;
 pub mod scroll;

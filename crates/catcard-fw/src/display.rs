@@ -1162,7 +1162,7 @@ pub type Surface<'a> = Screen;
 /// than being computed here, because it has to be a constant: [`SCREEN_H`] is derived
 /// from it and screens lay themselves out against that.
 #[cfg(feature = "board-q1")]
-pub const BAR_H: usize = 16;
+pub use catcard_ui::q1::{BAR_H, CANCEL, CONFIRM, FONTS, STRIP_INK};
 /// No bar on the mono boards: 16 of 64 rows is a quarter of the screen, and their keypad
 /// has no modifiers to report. Zero, rather than absent, because it is also the row the
 /// frame's palette changes at -- and on these boards it never does.
@@ -1192,22 +1192,6 @@ pub const FONTS: catcard_ui::scroll::Fonts<'static> = catcard_ui::scroll::Fonts 
     // on two colours a wider bar is a wall. The track is dotted -- see `scroll`.
     scrollbar: 3,
 };
-/// As above, for the Q1's colour panel: a 10x20 title and body over a 7x14 small face.
-#[cfg(feature = "board-q1")]
-pub const FONTS: catcard_ui::scroll::Fonts<'static> = catcard_ui::scroll::Fonts {
-    title: &catcard_ui::font::peep10x20::FONT,
-    body: &catcard_ui::font::peep10x20::FONT,
-    small: &catcard_ui::font::peep7x14::FONT,
-    gap: 2,
-    margin: 6,
-    // The panel takes 16 bits a pixel, so a row's mark goes out in full colour past the
-    // canvas -- see `draw_with_marks`.
-    colour: true,
-    // Visible from across a desk and it costs a list nothing: six of 320 columns, in
-    // the gutter the scroll arrows used to sit in.
-    scrollbar: 6,
-};
-
 /// Panel height in pixels, for sizing a pager window against a layout at runtime (the
 /// number of rows depends on the body face, which the words layout changes).
 #[cfg(not(feature = "board-q1"))]
@@ -1252,11 +1236,6 @@ impl Strip {
         SCREEN_H - self.rows()
     }
 }
-
-/// The strip's label on an ordinary frame: a mid grey of [`SLATE`](catcard_ui::st7789::SLATE),
-/// there to be found rather than read past.
-#[cfg(feature = "board-q1")]
-pub const STRIP_INK: catcard_ui::canvas::Level = 9;
 
 /// Draw a frame's content above the help strip, and the strip under it: the one place the
 /// strip is put on a screen. `f` is handed the band above, whatever `strip` is -- with no
@@ -1332,15 +1311,6 @@ pub const CONFIRM: catcard_ui::icons::KeyMark =
 #[cfg(not(feature = "board-q1"))]
 pub const CANCEL: catcard_ui::icons::KeyMark =
     catcard_ui::icons::KeyMark::Icon(&catcard_ui::icons::CROSS);
-/// The Q1 has no tick or cross: its keys are printed ENTER and CANCEL, so the screens
-/// name them that way. Source: gpio-peripherals.md §Q/Q1 "Key decode" [C]
-#[cfg(feature = "board-q1")]
-pub const CONFIRM: catcard_ui::icons::KeyMark = catcard_ui::icons::KeyMark::Word("ENTER");
-/// The Q1 has no tick or cross: its keys are printed ENTER and CANCEL, so the screens
-/// name them that way. Source: gpio-peripherals.md §Q/Q1 "Key decode" [C]
-#[cfg(feature = "board-q1")]
-pub const CANCEL: catcard_ui::icons::KeyMark = catcard_ui::icons::KeyMark::Word("CANCEL");
-
 /// What to call the confirm key in a line of running text, as it is marked on this board.
 #[cfg(not(feature = "board-q1"))]
 pub const CONFIRM_KEY: &str = "y";
