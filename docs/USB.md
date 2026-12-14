@@ -855,6 +855,10 @@ transfer that stops short: the tail of the staging area is whatever the last upl
 in it, and that is what would otherwise be installed. The message's own `total` counts
 the compressed bytes, because that is what crosses the wire.
 
+A `Refused` reply ends the upload, including when decoding or writing fails partway
+through. Stop sending the image. The device releases the staging area, clears the
+receiving screen and accepts a fresh request immediately, without a keypress.
+
 Blocks rather than one stream because a decompressor owns its output and never gives it
 back: a single stream's decoder would have to live across frames writing through a sink
 into the staging area stored beside it, which is a self-reference, and the ways out of it

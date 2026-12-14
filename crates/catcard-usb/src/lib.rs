@@ -98,11 +98,11 @@ pub enum Opcode {
     /// deflates to about two thirds, and this transport moves 62 bytes a frame, so the
     /// third that is not sent is a third of the wait.
     ///
-    /// The payload is `[u32 uncompressed length][deflate streams...]`, each stream
-    /// inflating to 8 KiB except the last. The length is the one the signature was
-    /// computed over, and the device stops there: a stream claiming more is refused,
-    /// not truncated. The message's own `total` counts the compressed bytes, which is
-    /// what crosses the wire and not what is installed.
+    /// The payload is `[u32 uncompressed length][u32 block size][deflate streams...]`.
+    /// Each stream inflates to the declared block size except the last, which can
+    /// be shorter. The device refuses a stream that exceeds the signed image's
+    /// uncompressed length. The message's `total` counts the entire wire payload,
+    /// including the eight-byte prefix.
     ///
     /// Reported by [`caps::UPGRADE_PACKED`]. A host that does not see that bit sends
     /// [`Opcode::UpgradeOffer`] instead, which every build understands.

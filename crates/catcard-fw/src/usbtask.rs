@@ -862,8 +862,8 @@ impl UsbTask {
     /// reply goes through `begin_reply`, which the caller has pointed at its transport.
     #[inline(never)]
     fn on_progress(&mut self, progress: Progress<'_>) {
-        // The packed offer eats a four-byte length off the front of its first frame, so
-        // what reaches the staging area below is not always what arrived.
+        // The packed offer starts with two u32s, the image length and the block size.
+        // Only the bytes after them reach the decoder.
         let mut payload = progress.payload;
 
         if let Some(msg) = progress.started {
@@ -906,7 +906,6 @@ impl UsbTask {
                     let area = match staging::area() {
                         Ok(a) => a,
                         Err(why) => {
-                            self.frames.reset();
                             self.refuse(no_staging(why));
                             return;
                         }
@@ -914,7 +913,6 @@ impl UsbTask {
                     match Staged::begin(area, &BOARD, msg.total) {
                         Ok(s) => self.stage = Stage::Receiving(s),
                         Err(r) => {
-                            self.frames.reset();
                             self.refuse(r);
                             return;
                         }
@@ -947,7 +945,6 @@ impl UsbTask {
                     let area = match staging::area() {
                         Ok(a) => a,
                         Err(why) => {
-                            self.frames.reset();
                             self.refuse(no_staging(why));
                             return;
                         }
@@ -977,7 +974,6 @@ impl UsbTask {
                             self.stage = Stage::Unpacking { staged, unpack };
                         }
                         Err(r) => {
-                            self.frames.reset();
                             self.refuse(r);
                             return;
                         }
@@ -1047,7 +1043,6 @@ impl UsbTask {
         if let Stage::Unpacking { staged, unpack } = &mut self.stage {
             if let Err(r) = unpack.feed(staged, payload) {
                 crate::catlog!("upgrade: unpack failed at {}", staged.received());
-                self.frames.reset();
                 self.refuse(r);
                 return;
             }
@@ -1057,7 +1052,6 @@ impl UsbTask {
                 // `at` is the stage's own count and the payload is what just arrived, so a
                 // storage fault here means the region itself was not what `begin` checked.
                 crate::catlog!("upgrade: write failed at {} len {}", at, payload.len());
-                self.frames.reset();
                 self.refuse(r);
                 return;
             }
@@ -1900,6 +1894,12 @@ impl UsbTask {
     }
 
     fn refuse(&mut self, reason: Reject) {
+        // A refusal ends the upload even when decoding or writing failed mid-frame.
+        // Leaving the stage live keeps "Receiving" on screen and feeds the next
+        // request to the failed transfer. CCID ends its chain on the reply.
+        self.frames.reset();
+        self.drop_transfer();
+
         // The host gets a one-byte code; the details -- an offset, a length, which key --
         // were thrown away. They are exactly what a refused install needs to be diagnosed,
         // and the log is where a host can read them back.
