@@ -825,9 +825,14 @@ impl Files {
         Ok(Some(got))
     }
 
-    /// The size of `path`, or `None` when there is no such file.
-    pub(crate) fn file_len(&mut self, path: &str) -> Option<usize> {
-        self.vol.open_file(path).ok().map(|f| f.len() as usize)
+    /// As in `read_file`, only a missing file counts as absent. A caller might start
+    /// a new file in its place or omit it from a backup.
+    pub(crate) fn file_len(&mut self, path: &str) -> Result<Option<usize>, MediumError> {
+        match self.vol.open_file(path) {
+            Ok(f) => Ok(Some(f.len() as usize)),
+            Err(e) if e.is_not_found() => Ok(None),
+            Err(_) => Err(MediumError),
+        }
     }
 
     /// Write `bytes` as the whole of `path`, replacing what was there.

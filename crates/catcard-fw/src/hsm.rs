@@ -162,9 +162,7 @@ pub(crate) fn policy_stored() -> bool {
 fn look_for_policy() -> bool {
     // SAFETY: the region is mapped and readable; nothing is written.
     let found = unsafe { crate::settings::Files::mount_read_only() }
-        .ok()
-        .and_then(|mut f| f.file_len(engine::POLICY_PATH))
-        .is_some();
+        .is_ok_and(|mut f| matches!(f.file_len(engine::POLICY_PATH), Ok(Some(_))));
     POLICY_STORED.store(found, core::sync::atomic::Ordering::Relaxed);
     found
 }
@@ -312,6 +310,7 @@ fn read_stored() -> Result<(crate::heap::Block, usize), &'static str> {
         unsafe { crate::settings::Files::mount_read_only() }.map_err(|_| "no settings store")?;
     let n = files
         .file_len(engine::POLICY_PATH)
+        .map_err(|_| "the stored policy will not read")?
         .ok_or("no policy stored")?;
     if n > engine::MAX_CANONICAL {
         return Err("stored policy too large");

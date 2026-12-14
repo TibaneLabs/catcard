@@ -1070,7 +1070,7 @@ fn read_passkey_file(path: &str, more: usize) -> Result<(crate::heap::Block, Opt
     const FAIL: u8 = ctap2::status::OTHER;
     // SAFETY: the region is mapped and readable; nothing is written through this.
     let mut files = unsafe { crate::settings::Files::mount_read_only() }.map_err(|_| FAIL)?;
-    let len = files.file_len(path);
+    let len = files.file_len(path).map_err(|_| FAIL)?;
     // Room for one more, and for a version 1 file to widen as it opens.
     let size = passkeys::buffer_for(len, more);
     if len.is_some_and(|n| n > size) {
@@ -1515,7 +1515,10 @@ pub(crate) fn backup_passkeys(
         // SAFETY: the region is mapped and readable; nothing is written through this.
         let mut files = unsafe { crate::settings::Files::mount_read_only() }
             .map_err(|_| "cannot read the passkeys")?;
-        let Some(len) = files.file_len(&path) else {
+        let Some(len) = files
+            .file_len(&path)
+            .map_err(|_| "cannot read the passkeys")?
+        else {
             return Ok(None);
         };
         if len > passkeys::MAX_FILE {
@@ -1524,9 +1527,14 @@ pub(crate) fn backup_passkeys(
         let mut block =
             crate::heap::take(passkeys::EXPORT_HEAD + len).ok_or("not enough memory")?;
         let buf = block.bytes();
-        match files.read_file(&path, &mut buf[passkeys::EXPORT_HEAD..]) {
+        let sealed = &mut buf[passkeys::EXPORT_HEAD..passkeys::EXPORT_HEAD + len];
+        match files.read_file(&path, sealed) {
             Ok(Some(got)) if got == len => {}
             _ => return Err("cannot read the passkeys"),
+        }
+        // Check the sealed bytes before promising the owner a usable backup.
+        if !passkeys::check(&key, sealed) {
+            return Err("damaged passkey file");
         }
         buf[..passkeys::EXPORT_HEAD].copy_from_slice(&passkeys::export_head(generation));
         (block, passkeys::EXPORT_HEAD + len)
