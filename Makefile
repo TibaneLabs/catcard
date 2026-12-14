@@ -40,18 +40,19 @@ else
   CARGO := cargo
 endif
 
-ELF     := target/thumbv7em-none-eabihf/release/catcard-fw
+# Pass the same output directory to Cargo and the packager. A global Cargo
+# target-dir setting could otherwise leave us packaging an older local ELF.
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
+ELF     := $(TARGET_DIR)/thumbv7em-none-eabihf/release/catcard-fw
 OUT     := out
-PACKAGE := $(CARGO) run --release -q -p catcard-image -- build $(ELF)
-FW      := $(CARGO) build --release -p catcard-fw --target thumbv7em-none-eabihf
+PACKAGE := $(CARGO) run --release -q -p catcard-image -- build "$(ELF)"
+FW      := $(CARGO) build --release -p catcard-fw --target thumbv7em-none-eabihf --target-dir "$(TARGET_DIR)"
 
-VERSION ?=
+VERSION ?= $(CATCARD_VERSION)
 VER      = $(if $(VERSION),--version $(VERSION),)
 # The firmware reports the same string the header carries (`crate::VERSION`), so an
 # override reaches the compiler too, not only the image tool.
-ifneq ($(VERSION),)
-  export CATCARD_VERSION := $(VERSION)
-endif
+export CATCARD_VERSION := $(VERSION)
 SHIP    ?=
 NODEF    = $(if $(SHIP),--no-default-features,)
 # Every chain by default, because a bench build is for using the device and the device
@@ -90,7 +91,7 @@ mk4-mk5: $(if $(SHIP),,apps)
 # drives the Q1 panel through its own services, so the one build serves.
 APPS_RUSTFLAGS = $(RUSTFLAGS) -C link-arg=-Tlink.x
 apps:
-	cd apps && RUSTFLAGS="$(APPS_RUSTFLAGS)" $(CARGO) build --release
+	cd apps && RUSTFLAGS="$(APPS_RUSTFLAGS)" $(CARGO) build --release --target-dir target
 	cd apps && RUSTFLAGS="$(APPS_RUSTFLAGS)" $(CARGO) build --release -p app-games \
 	  --features board-q1 --target-dir target/q1
 
@@ -113,13 +114,13 @@ q1: $(if $(SHIP),,apps)
 # The Q1 rescue image: boot straight into the headless USB reflash, nothing else (~110 KB),
 # for a device whose own staging gives out before a full image is in. docs/RESCUE.md.
 # Its own target dir, so it never leaves a rescue ELF where `q1` packages from.
-RESCUE_ELF := target/rescue/thumbv7em-none-eabihf/release/catcard-fw
+RESCUE_ELF := $(TARGET_DIR)/rescue/thumbv7em-none-eabihf/release/catcard-fw
 q1-rescue:
 	CATCARD_VERSION=7.0.0r CARGO_PROFILE_RELEASE_OPT_LEVEL=z $(CARGO) build --release -p catcard-fw \
-	  --target thumbv7em-none-eabihf --target-dir target/rescue --no-default-features \
+	  --target thumbv7em-none-eabihf --target-dir "$(TARGET_DIR)/rescue" --no-default-features \
 	  --features board-q1,rescue
 	@mkdir -p $(OUT)
-	$(CARGO) run --release -q -p catcard-image -- build $(RESCUE_ELF) --board q1 --version 7.0.0r \
+	$(CARGO) run --release -q -p catcard-image -- build "$(RESCUE_ELF)" --board q1 --version 7.0.0r \
 	  --bin $(OUT)/catcard-q1-rescue.bin --dfu $(OUT)/catcard-q1-rescue.dfu
 
 # `catcard-kernel` is excluded for the same reason as `catcard-fw`: it is ARM-only --
@@ -155,7 +156,7 @@ lint:
 # The Bitcoin-only Q1 (`make q1 BITCOIN=1`): bench features, no chains, so BBQr where
 # the default build has BC-UR.
 	$(CARGO) clippy -p catcard-fw --target thumbv7em-none-eabihf --features board-q1
-# The mk3 compiles out whole modules the others have -- no PSRAM, no settings store -- so
+# The mk3 compiles out whole modules the others have -- no PSRAM, no LittleFS -- so
 # it is the shape that breaks when something new is wired in unconditionally. CI builds it
 # either way; linting it here is what stops that being found a push later.
 	$(CARGO) clippy -p catcard-fw --target thumbv7em-none-eabihf --no-default-features --features board-mk3

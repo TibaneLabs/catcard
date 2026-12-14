@@ -197,7 +197,7 @@ jobs:
           cargo run --release -p catcard-image -- build \
             target/thumbv7em-none-eabihf/release/catcard-fw \
             --board ${{ steps.shape.outputs.package }} \
-            --version 0.0.1 ${{ steps.shape.outputs.compat }} ${{ steps.shape.outputs.apps }} \
+            ${{ steps.shape.outputs.compat }} ${{ steps.shape.outputs.apps }} \
             --bin out/${{ steps.shape.outputs.name }}.bin \
             --dfu out/${{ steps.shape.outputs.name }}.dfu
           cargo run --release -p catcard-image -- verify \
@@ -276,10 +276,11 @@ jobs:
               --no-default-features --features board-mk4 >/dev/null
             cargo run --release -q -p catcard-image -- build \
               target/thumbv7em-none-eabihf/release/catcard-fw \
-              --board mk4 --version 0.0.1 --bin "$1" | grep '^digest'
+              --board mk4 --bin "$1" | grep '^digest'
           }
           a=$(build /tmp/a.bin)
-          cargo clean -p catcard-fw
+          # The default host clean can leave the ARM release binary cached.
+          cargo clean -p catcard-fw --release --target thumbv7em-none-eabihf
           b=$(build /tmp/b.bin)
           echo "first:  $a"
           echo "second: $b"
@@ -293,12 +294,12 @@ jobs:
       - name: Build is independent of ambient RUSTFLAGS
         run: |
           set -euo pipefail
-          cargo clean -p catcard-fw
+          cargo clean -p catcard-fw --release --target thumbv7em-none-eabihf
           env -u RUSTFLAGS cargo build --release -p catcard-fw \
             --target thumbv7em-none-eabihf --no-default-features --features board-mk4
           env -u RUSTFLAGS cargo run --release -q -p catcard-image -- build \
             target/thumbv7em-none-eabihf/release/catcard-fw \
-            --board mk4 --version 0.0.1 --bin /tmp/no-rustflags.bin >/dev/null
+            --board mk4 --bin /tmp/no-rustflags.bin >/dev/null
           cmp /tmp/a.bin /tmp/no-rustflags.bin || {
             echo "::error::firmware bytes depend on whether RUSTFLAGS is set"; exit 1; }
 
