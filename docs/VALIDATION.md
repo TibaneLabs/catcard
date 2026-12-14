@@ -735,6 +735,22 @@ For [#17](https://github.com/TibaneLabs/catcard/issues/17), exercise the USB tas
 as well as the decoder. A decoder test alone cannot tell whether the next request
 reaches the normal dispatcher.
 
+To run the packed-upload regression on the Mk3 emulator, use a `wltemu` binary
+with CatCard script support and a cached 3.0.6 Mk3 bootloader. From the project
+root, run
+
+```sh
+make mk3 SHIP=1 BITCOIN=1
+wltemu script tools/emu/packed-recovery.wlt --out out/packed-recovery
+```
+
+The script sets a test PIN in a fresh emulator. It checks the block-size retry
+and three refused streams (invalid, short and oversized). Each reply is followed
+immediately by a different Ping. It checks the receiving screen disappears,
+then sends the local image and declines the verified offer. No install occurs.
+Use the checklist below for intermediate reports, staging write faults and
+already pending offers, which the script does not simulate.
+
 1. Start a [packed upload](USB.md#deflated-when-the-device-says-it-can-take-one)
    with a valid image length and block size. Simulate a decode failure in both
    an intermediate report and a final report. Expect `Refused` with reason
