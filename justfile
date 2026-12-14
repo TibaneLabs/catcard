@@ -9,17 +9,17 @@ default:
 
 # Host tests for every portable crate.
 test:
-    cargo test --workspace --exclude catcard-fw
+    cargo t
 
 # Lint host crates and the firmware for its real target.
 #
 # RUSTFLAGS matches CI exactly, so a warning fails here rather than after a push.
 lint:
     cargo fmt --all -- --check
-    RUSTFLAGS="-D warnings" cargo clippy --workspace --exclude catcard-fw --all-targets
+    RUSTFLAGS="-D warnings" cargo clippy --workspace --exclude catcard-fw --exclude catcard-kernel --all-targets
     @for b in mk3 mk4 q1; do \
         echo "clippy: $b"; \
-        cargo clippy --release -p catcard-fw --target thumbv7em-none-eabihf \
+        RUSTFLAGS="-D warnings" cargo clippy --release -p catcard-fw --target thumbv7em-none-eabihf \
             --no-default-features --features board-$b || exit 1; \
     done
 
@@ -44,9 +44,9 @@ verify board=board:
 info board=board:
     cargo run --release -q -p catcard-image -- info out/catcard-{{board}}.dfu
 
-# Everything CI runs, locally.
+# Local checks on one Bitcoin-only image per board family.
 ci: lint test
-    @for b in mk3 mk4 q1; do just image $b && just verify $b; done
+    @for b in mk3 mk4 q1; do just image $b && just verify $b || exit 1; done
 
 # Confirm the build is byte-identical given a fixed SOURCE_DATE_EPOCH.
 repro board=board:

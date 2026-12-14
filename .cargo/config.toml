@@ -19,21 +19,19 @@
 # Anything added here in future must be inert with respect to the output bytes.
 
 [alias]
-# Firmware builds. A board feature is required -- there is no default board. The USB
-# bench crutches (key injection + the peek/poke/jsr memory monitor) are default features,
-# so these dev builds carry them; that is how we work on the device during this period.
+# Firmware builds require a board feature. The dev builds include USB recovery,
+# the memory monitor and raw TRNG capture. Use them only on bench devices.
 fw-mk3   = "build --release -p catcard-fw --target thumbv7em-none-eabihf --features board-mk3"
 fw-mk4   = "build --release -p catcard-fw --target thumbv7em-none-eabihf --features board-mk4"
 fw-mk5   = "build --release -p catcard-fw --target thumbv7em-none-eabihf --features board-mk5"
 fw-q1    = "build --release -p catcard-fw --target thumbv7em-none-eabihf --features board-q1"
 
-# The shipping build: strip every default feature, leaving just the board. No host key
-# injection, no memory monitor. This is what a real, signed release is built from; never
-# ship a plain `fw-<board>` dev build -- see docs/USB.md.
+# These aliases strip every default feature, leaving just the board. The release
+# workflow adds features for each variant. Never ship a plain `fw-<board>` dev build.
 fw-mk3-ship = "build --release -p catcard-fw --target thumbv7em-none-eabihf --no-default-features --features board-mk3"
 fw-mk4-ship = "build --release -p catcard-fw --target thumbv7em-none-eabihf --no-default-features --features board-mk4"
 fw-mk5-ship = "build --release -p catcard-fw --target thumbv7em-none-eabihf --no-default-features --features board-mk5"
 fw-q1-ship  = "build --release -p catcard-fw --target thumbv7em-none-eabihf --no-default-features --features board-q1"
 
-# Host-side: unit tests for the portable crates and the image tool.
-t        = "test --workspace --exclude catcard-fw"
+# The firmware and the kernel both require a Cortex-M target.
+t        = "test --workspace --exclude catcard-fw --exclude catcard-kernel"
