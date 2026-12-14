@@ -1,8 +1,9 @@
 # CatCard task runner.  `just --list` to see everything.
 
 board := "mk4"
-version := "0.0.1"
-elf := "target/thumbv7em-none-eabihf/release/catcard-fw"
+version := env_var_or_default("CATCARD_VERSION", "")
+target := env_var_or_default("CARGO_TARGET_DIR", "target")
+elf := target + "/thumbv7em-none-eabihf/release/catcard-fw"
 
 default:
     @just --list
@@ -24,15 +25,16 @@ lint:
     done
 
 # Build the firmware ELF for a board.
-build board=board:
-    cargo build --release -p catcard-fw --target thumbv7em-none-eabihf \
+build board=board version=version:
+    CATCARD_VERSION="{{version}}" cargo build --release -p catcard-fw \
+        --target-dir "{{target}}" --target thumbv7em-none-eabihf \
         --no-default-features --features board-{{board}}
 
-# Build, header, sign and package. Outputs land in out/.
-image board=board version=version: (build board)
+# The firmware and header both use the workspace version unless overridden.
+image board=board version=version: (build board version)
     mkdir -p out
-    cargo run --release -q -p catcard-image -- build {{elf}} \
-        --board {{board}} --version {{version}} \
+    ver="{{version}}"; cargo run --release -q -p catcard-image -- build "{{elf}}" \
+        --board {{board}} ${ver:+--version "$ver"} \
         --bin out/catcard-{{board}}.bin --dfu out/catcard-{{board}}.dfu
 
 # Re-run every bootloader check we can reproduce off-device.
@@ -53,10 +55,14 @@ repro board=board:
     #!/usr/bin/env bash
     set -euo pipefail
     export SOURCE_DATE_EPOCH=1785628800
-    just image {{board}} && cp out/catcard-{{board}}.bin /tmp/repro-a.bin
-    cargo clean -p catcard-fw
-    just image {{board}} && cp out/catcard-{{board}}.bin /tmp/repro-b.bin
-    cmp /tmp/repro-a.bin /tmp/repro-b.bin && echo "reproducible"
+    first=$(mktemp)
+    trap 'rm -f "$first"' EXIT
+    just image {{board}}
+    cp out/catcard-{{board}}.bin "$first"
+    cargo clean --target-dir "{{target}}" -p catcard-fw --release --target thumbv7em-none-eabihf
+    just image {{board}}
+    cmp "$first" out/catcard-{{board}}.bin
+    echo "reproducible"
 
 # Boot the firmware in ../coldcard-emu against a real bootloader.
 #
