@@ -852,8 +852,8 @@ end of its buffer.
 The length prefix is the one the signature was computed over, and the device stops there.
 A stream that would produce more is refused (`Unpackable`), not truncated, and so is a
 transfer that stops short: the tail of the staging area is whatever the last upload left
-in it, and that is what would otherwise be installed. The message's own `total` counts
-the compressed bytes, because that is what crosses the wire.
+in it, and that is what would otherwise be installed. The message's `total` includes
+the eight-byte prefix and all the compressed bytes.
 
 A `Refused` reply ends the upload, including when decoding or writing fails partway
 through. Stop sending the image. The device releases the staging area, clears the

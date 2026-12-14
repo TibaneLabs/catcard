@@ -728,6 +728,26 @@ followed by a partial rewrite, which is what an interrupted flash write leaves;
 `catcard-entropy` has no double at all — its health tests reject all-zero, all-ones, long
 runs, biased sources and short samples, which is the same property from the other side.
 
+## Regression checks for failed USB uploads
+
+Use an emulator or test double with staging available and an unlocked test wallet.
+For [#17](https://github.com/TibaneLabs/catcard/issues/17), exercise the USB task
+as well as the decoder. A decoder test alone cannot tell whether the next request
+reaches the normal dispatcher.
+
+1. Start a [packed upload](USB.md#deflated-when-the-device-says-it-can-take-one)
+   with a valid image length and block size. Simulate a decode failure in both
+   an intermediate report and a final report. Expect `Refused` with reason
+   `Unpackable` (0x0f). Check a short stream separately.
+2. Repeat with a plain upload and a staging medium that fails on write. Expect
+   `Refused` with the storage error.
+3. After **each** refusal, stop the upload and send a fresh `Ping` without
+   pressing a key or reconnecting. Expect `Ok` and the original payload. The
+   receiving screen should disappear and a new upload should be able to claim
+   the staging area.
+4. Check that an unrelated framing error leaves a previously completed offer
+   awaiting its answer. Repeat for an approved image.
+
 ## Recording the results
 
 Every `[?]` this session resolves should move out of `HARDWARE-OPEN-ITEMS.md` and into
