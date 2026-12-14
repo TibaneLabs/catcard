@@ -20,9 +20,9 @@
 //! | user.displayName | 1 + 64 | cut at a character boundary |
 //! | algorithm | 1 | the credential id's version byte: 0x01 ES256, 0x02 EdDSA ([`crate::keys::Alg`]) |
 //!
-//! [`REC_LEN`] bytes per passkey, at most [`CAPACITY`] per wallet. A restored seed plus
-//! this file recovers every passkey; a restored seed alone recovers every *login*, since
-//! a site that still sends an allow list is answered from the id as before.
+//! [`REC_LEN`] bytes per passkey, at most [`CAPACITY`] per wallet. The matching wallet
+//! and generation recover a credential from its ID if the site supplies one. Discoverable
+//! sign-ins also need the records in this file.
 //!
 //! # The file
 //!
@@ -45,8 +45,8 @@
 //! are AES-256-CTR, every credential id is an HMAC): GCM's GHASH would be two more
 //! kilobytes of flash for the same guarantee.
 //!
-//! So a file says nothing to anyone without the wallet, a changed byte fails the tag, and
-//! a reset -- which changes the master -- leaves nothing that opens.
+//! A reset switches generations. The file still opens with the wallet at its original
+//! generation, which a backup records.
 //!
 //! # The backup copy
 //!
@@ -58,12 +58,9 @@
 //! "CPKB" ‖ version 1 ‖ generation (u32 LE) ‖ the sealed file, byte for byte
 //! ```
 //!
-//! Nothing is decrypted to make it and nothing new is encrypted: the sealed file is
-//! already safe anywhere -- without the wallet it is noise, and with the wallet you have
-//! every login anyway. The generation travels with it because the key the file is sealed
-//! under depends on it, and a wallet restored from its seed starts again at zero. It is
-//! outside the tag, which costs nothing: a changed generation names a key the file was not
-//! sealed under, and [`check`] fails.
+//! The backup carries the sealed bytes unchanged. Its generation selects the correct key
+//! even when a fresh wallet starts at zero. A changed generation selects a different key,
+//! so [`check`] fails.
 
 use purecrypto::cipher::{Aes256, Ctr};
 use purecrypto::ct::ConstantTimeEq;

@@ -34,10 +34,10 @@ With --pin PIN (always with --sim, as 1234), the client PIN and passkeys:
 On a device this makes two passkeys for catcard.example and deletes one; the other
 stays until you delete it (Settings -> Hardware On/Off -> Security key -> Passkeys).
 
-With --reset, **IRREVERSIBLE**: authenticatorReset, which raises this wallet's FIDO
-generation so every site registered with this wallet's security key -- by anyone, ever
--- stops accepting it. The device only allows it within 10 s of the security key
-appearing on USB and asks twice; this script asks you to type RESET first.
+With --reset, authenticatorReset irreversibly clears this wallet's FIDO PIN, removes
+local passkeys and changes its FIDO generation. Back up passkeys first. The device
+allows reset only within 10 s of the security key appearing on USB and asks twice.
+This script asks you to type RESET first.
 
 Usage:
 
@@ -167,7 +167,7 @@ def main():
     ap.add_argument(
         "--reset",
         action="store_true",
-        help="IRREVERSIBLE: reset this wallet's security key (every registered site stops accepting it)",
+        help="IRREVERSIBLE reset of this wallet's security key PIN and local passkeys",
     )
     ap.add_argument("--pin", help="check the client PIN and passkeys with this PIN (set it if none is set)")
     args = ap.parse_args()
@@ -175,9 +175,9 @@ def main():
         args.pin = "1234"
 
     if args.reset and not args.sim:
-        print("--reset raises this wallet's FIDO generation: EVERY site registered with this")
-        print("wallet's security key stops accepting it, for good. Restoring the seed elsewhere")
-        print("does not bring those logins back unless that device was never reset.")
+        print("--reset erases this wallet's security key PIN and local passkeys.")
+        print("Current logins will stop working on this device. Back up your passkeys first.")
+        print("Restoring that backup can reactivate those logins. See docs/FIDO.md.")
         if input("Type RESET to go on: ").strip() != "RESET":
             sys.exit("not reset")
 

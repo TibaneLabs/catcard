@@ -681,8 +681,8 @@ impl UiEnv<'_, '_> {
         let wallet = wallet_line();
         let q1 = Question::new(
             "Reset security key?",
-            "Every site this wallet registered with stops accepting it.",
-            &["This cannot be undone.", wallet.as_str()],
+            "This wallet's current logins will stop working here.",
+            &["The PIN will be erased.", wallet.as_str()],
             "reset",
             "keep it",
         );
@@ -692,7 +692,10 @@ impl UiEnv<'_, '_> {
         }
         let q2 = Question::new(
             "Are you sure?",
-            "Logins made with this wallet's security key are lost for good.",
+            #[cfg(not(feature = "board-mk3"))]
+            "Erase the PIN and passkeys? You need a backup to restore passkeys.",
+            #[cfg(feature = "board-mk3")]
+            "Erase the PIN and disable current logins on this device?",
             &[],
             "reset",
             "keep it",

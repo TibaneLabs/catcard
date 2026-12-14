@@ -2,8 +2,9 @@
 
 CatCard can be a **FIDO2 / U2F security key** for websites: the second factor (or the
 only one) a browser asks for with WebAuthn. It speaks CTAP2 and U2F (CTAP1) over USB HID,
-and every credential key is **derived from the wallet in force** -- nothing is stored on
-the device, and a restored seed restores every login.
+and derives each credential key from the active wallet and its FIDO generation. The
+device also stores passkey records. **Back up both your wallet and your passkeys.**
+Keep the separate [`.cpk` file](#backing-passkeys-up) for each wallet you use.
 
 Stock has no security key; this is a CatCard addition.
 
@@ -51,8 +52,8 @@ Every request that needs a person takes the screen through the menu loop's host 
   only, cut at 56 characters;
 - **which wallet** is in force (`MASTER`, `PASSPHRASE`, `BIP85`, ... and the fingerprint
   when this session knows it) -- because each is a different security key;
-- `ENTER to allow, CANCEL to refuse` (`y`/`x` on the mono boards). A question longer than
-  the screen scrolls, and confirm pages down until the end has been seen.
+- the keys that allow and refuse the request. The approval page keeps these visible
+  and may shorten the details to fit.
 
 The host hears `KEEPALIVE UPNEEDED` every 100 ms while the question is up. The wait is the
 browser's: when the site's WebAuthn timeout ends, or the person cancels in the browser, the
@@ -242,34 +243,53 @@ site and `user.id` again replaces the old one (§6.1.2 step 17).
 | read | into one heap block per request (what is there plus room for one more), wiped when it goes back |
 | mk3 | none: no file volume. `rk: false` |
 
-So **a restored seed plus the file** recovers every passkey, a restored seed alone every
-*login* whose site still sends an allow list; the file says nothing to anyone without the
-wallet; and a reset -- which changes the master -- leaves nothing that opens (the old file
-is removed as well).
+When the site supplies a credential ID in an allow list, the matching wallet and
+generation can recreate the key from that ID. A passkey sign-in without an allow list
+also needs the record in the file. The file is readable only with the matching wallet.
 
 ### Backing passkeys up
 
-The seed does not restore a passkey, so the file has a backup copy:
+Use **Settings → Hardware On/Off → Security key → Back up passkeys** while the wallet
+you used to create the passkeys is active. Make a new copy after adding or replacing
+passkeys. Keep a copy off the device, especially if you used the Virtual Disk.
+
+**Backup** also writes a separate passkey file next to the `.7z` when the stored
+wallet is active without a passphrase and has passkeys. Wait for **Passkeys too**
+and check that you have both files. If you see **Passkeys NOT saved**, only the
+wallet backup succeeded. While using a passphrase wallet, a BIP-85 child or a
+temporary key, use **Back up passkeys** separately for that wallet.
 
 | | |
 |---|---|
-| made by | Security key → **Back up passkeys**, and every wallet **Backup** of the stored wallet (written beside the `.7z`, same storage) |
-| name | `passkeys-<XFP>.cpk`, numbered `-2`, `-3` rather than overwriting |
+| name | `passkeys-<XFP>.cpk` or `passkeys.cpk` if the fingerprint is unknown. Further copies get a number such as `-2`. |
 | format | `"CPKB"` ‖ version 1 ‖ generation (u32 LE) ‖ the sealed file, byte for byte (`passkeys::export`) |
 | protection | the sealed file's own: AES-256-CTR + HMAC-SHA-256 under keys from this wallet's FIDO master. No backup password: nothing in it opens without the seed |
-| restored by | Security key → **Restore passkeys**: the tag is checked under this wallet's key before anything changes, then the passkeys are merged in (what is missing added, duplicates left, the rest counted if 50 are reached) |
+| contents | The records for the active wallet and generation. The FIDO PIN is separate. |
 
 **Why not inside the `.7z`?** The archive is built in a 4 KB buffer, and the passkey file
 can be 14 KB -- as hex or base64 more than the 32 KB heap could hold beside the archive.
 A file of its own needs no extra memory and no second password.
 
-**The generation travels with the copy.** A wallet restore does not carry the backup's
-settings, so a restored wallet is at generation 0 whatever it was. A copy from another
-generation is still this wallet's, but its passkeys sign under that generation's keys.
-Restoring it means moving the wallet to that generation, asked on the approval page with
-the 7 key ("Switch security key? Logins made since then stop working. Older logins work
-again."). That is the one way back from a reset, too: a reset is undone by restoring a copy
-made before it.
+### Restoring passkeys
+
+1. Activate the same wallet, including any passphrase. Restoring the `.7z` recovers
+   the stored wallet. Restore its passkeys separately.
+2. Choose **Security key → Restore passkeys** and select its `.cpk` file. The device
+   checks that the file belongs to this wallet before making any changes.
+3. **Switch security key?** appears if the backup uses a different FIDO generation.
+   A fresh wallet starts at generation 0. Each reset changes the generation. Press
+   **7** only if you want to activate the backup's generation. Logins using the
+   current generation will stop working here. Back them up first.
+4. **Replace passkeys?** appears if the backup contains a different credential for a
+   site and account already in the target generation. Press **7** to use the backup's
+   version, even if it is older. Cancel to discard the entire restore.
+5. Check the result. Exact duplicates are left alone. The device reports entries
+   that did not fit the 50-passkey limit. If no entries fit and none are already
+   present, the current generation stays active.
+
+The device saves the target file before switching generations. If you see
+**key switch failed**, the current generation remains active. Retry the restore
+with the same file. The device will recognize records it already saved.
 
 **Every passkey registration says so.** The Register question for a passkey reads
 "Passkey: the seed alone won't restore it." (above the wallet line, which a small panel
@@ -334,10 +354,8 @@ another generation or for another site fails and is "not ours".
 
 **What this means for you:**
 
-- **Restore the seed, restore the logins.** The same seed words (and the same
-  passphrase) on any CatCard answer for every site registered here -- the credential ids
-  the sites hold carry everything else. Back up the seed and you have backed up the
-  security key.
+- **Keep a backup for each wallet.** A login needs the original wallet and FIDO
+  generation. Discoverable sign-ins also need the [passkey records](#backing-passkeys-up).
 - **A passphrase wallet is a different security key.** So is each BIP-85 child and each
   loaded XPRV: different master node, different keys. A site registered while the
   passphrase was on only accepts the device with that passphrase on. The screen names the
@@ -435,12 +453,15 @@ through it. A server that checks U2F attestation against a vendor list will not 
 ## Reset (IRREVERSIBLE)
 
 `authenticatorReset` (Chrome: Settings → Privacy and security → Security keys → Reset)
-**raises this wallet's FIDO generation** (`cat_fidogen` in the wallet's settings) and, in
-the same settings write, **clears its PIN** (`cat_fidopin`); then it removes the wallet's
-passkey file. Every credential id made before then fails its tag from then on: **every
-site registered with this wallet's security key stops accepting it, every passkey is gone,
-and nothing brings those logins back.** It is the only way to remove a PIN, or to unblock
-one that has run out of retries.
+**raises this wallet's FIDO generation** (`cat_fidogen` in the wallet's settings) and
+**clears its PIN** (`cat_fidopin`) in the same settings write. It then removes the
+previous generation's passkey file. **Current logins will stop working on this device.**
+Reset is the only way to remove a PIN or unblock one that has run out of retries.
+
+**Back up passkeys before a reset.** A reset permanently clears the local PIN.
+[Restoring a passkey backup](#restoring-passkeys) can bring back its records and
+reactivate its generation, including logins for which sites supply credential IDs.
+It does not restore the old PIN or reverse changes at a site.
 
 - Only within **10 s** of the security key appearing on USB (CTAP 2.1 §6.6): the interface
   appears after login, so replug, log in, and let the browser send it. Otherwise
@@ -450,10 +471,8 @@ one that has run out of retries.
   is `CTAP2_ERR_OPERATION_DENIED`.
 - Never a default and never automatic; `tools/fido_check.py --reset` makes you type RESET.
 - It is **per wallet**: other wallets (a passphrase, a BIP-85 child) are untouched.
-- It is **per device**: another CatCard holding the same seed has its own generation. If
-  you reset here because a site's credential leaked, reset every device with this seed.
-  Conversely, restoring the seed on a new device starts at generation 0: logins retired by
-  a reset on the old device work again there until it is reset too.
+- It is **per device**. Another CatCard holding the same wallet has its own generation.
+  To retire a credential everywhere, remove it from the account at the site.
 - A generation value that cannot be read is **not** read as 0 (that would revive retired
   credentials): the security key refuses to work for that wallet until a reset writes a
   new, random, generation.

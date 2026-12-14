@@ -268,8 +268,7 @@ pub(crate) fn save(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<
 
 /// The security key's passkeys, written beside the backup they belong to.
 ///
-/// The seed brings back every login but a passkey's -- the site and the account a passkey
-/// answers with were given once, at registration, and live only in the device's passkey
+/// A passkey's site and account were given at registration and live in the device's passkey
 /// file ([`catcard_fido::passkeys`]). That file is up to 14 KB, more than the archive's
 /// buffer and more than the heap could hold beside it, so it goes on the same storage as
 /// a file of its own, `passkeys-<XFP>.cpk`, still sealed under this wallet's key: no
