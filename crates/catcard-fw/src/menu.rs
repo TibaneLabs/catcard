@@ -5097,7 +5097,10 @@ pub(crate) fn qr_faces() -> (
 /// wallet's addresses have no single-signature kind to name them by, and the encoding is
 /// the only thing this decision turns on. The explorer's share path (`crate::payuri`)
 /// comes here for the bare address, which is the default.
-pub(crate) fn address_qr_of(ui: &mut Ui<'_>, address: &str, bech32: bool) {
+///
+/// `caption` says which address this is -- its derivation path -- across the top of the
+/// screen, where the panel has room for it.
+pub(crate) fn address_qr_of(ui: &mut Ui<'_>, address: &str, bech32: bool, caption: &str) {
     use catcard_wallet::address;
 
     let mut payload = [0u8; address::MAX_QR_PAYLOAD];
@@ -5107,7 +5110,7 @@ pub(crate) fn address_qr_of(ui: &mut Ui<'_>, address: &str, bech32: bool) {
         return;
     };
     let shown = address::qr_address(payload);
-    qr_screen(ui, payload, shown);
+    qr_screen_captioned(ui, payload.as_bytes(), shown, caption);
 }
 
 /// A QR of `payload` beside `shown` in blocks of four, until a key is pressed.
@@ -5130,6 +5133,18 @@ pub(crate) fn qr_screen(ui: &mut Ui<'_>, payload: &str, shown: &str) {
 /// right choice for a secret: the text column beside an address is there for a person to
 /// read back, and a seed is not something to put on the glass twice.
 pub(crate) fn qr_screen_bytes(ui: &mut Ui<'_>, payload: &[u8], shown: &str) {
+    qr_screen_captioned(ui, payload, shown, "");
+}
+
+/// [`qr_screen_bytes`] with `caption` across the top: which address this is. Only on a
+/// panel with the rows for it; the 64-row OLED keeps them for the symbol.
+pub(crate) fn qr_screen_captioned(ui: &mut Ui<'_>, payload: &[u8], shown: &str, caption: &str) {
+    let caption = if display::FONTS.colour && !shown.is_empty() {
+        caption
+    } else {
+        ""
+    };
+    let band = catcard_ui::widgets::qr_caption_band(qr_faces().1, display::FONTS.gap, caption);
     use anyd::codes::qr::{EcLevel, QrEncoder, Version};
 
     const MAX_VERSION: Version = match Version::new(8) {
@@ -5156,7 +5171,7 @@ pub(crate) fn qr_screen_bytes(ui: &mut Ui<'_>, payload: &[u8], shown: &str) {
                     grid.width(),
                     shown.len(),
                     display::SCREEN_W,
-                    display::SCREEN_H,
+                    display::SCREEN_H.saturating_sub(band),
                 )
             })
             .map_or(0, |fit| fit.scale)
@@ -5185,13 +5200,14 @@ pub(crate) fn qr_screen_bytes(ui: &mut Ui<'_>, payload: &[u8], shown: &str) {
     // contrast it has to work with. The amber ramp is right for every screen someone
     // reads and wrong for the two that get photographed, this and `qrshow`.
     display::draw_with(ui.panel, &catcard_ui::st7789::GREYS, |c| {
-        drawn = catcard_ui::widgets::qr_with_text(
+        drawn = catcard_ui::widgets::qr_with_caption(
             c,
             qr_faces(),
             display::FONTS.gap,
             grid.width(),
             |x, y| grid.get(x, y),
             shown,
+            caption,
         )
         .is_some()
             // No arrangement fits the text: the symbol alone still beats nothing, since it
@@ -7951,7 +7967,7 @@ fn chain_explorer(
     loop {
         let f = formats[fmt.min(formats.len() - 1)];
         let mut buf = [0u8; caddr::MAX_LEN];
-        let mut path = Line::new();
+        let mut path = PathText::new();
         // A TSS wallet: the chain's own unhardened branch under the wallet's key
         // (`tss::chain_key`), and no ed25519 key at all.
         #[cfg(all(feature = "tss", not(feature = "board-mk3")))]
@@ -8075,58 +8091,79 @@ fn chain_explorer(
         }
         let utxo = matches!(f.encoding, Encoding::Utxo(_));
         let solana = f.encoding == Encoding::Solana;
-        let mut key_hint = Line::new();
-        let _ = write!(
-            key_hint,
-            "{} QR   {} back",
-            display::CONFIRM_KEY,
-            display::CANCEL_KEY
-        );
-        let axes = match (utxo, solana) {
-            (true, _) => {
-                if change == 0 {
-                    "1/3 account  0 change chain"
-                } else {
-                    "1/3 account  0 receive chain"
-                }
+        #[cfg(not(feature = "board-q1"))]
+        display::draw(ui.panel, |c| {
+            catcard_ui::explorer::Explorer {
+                path: path.as_str(),
+                address: shown.as_str(),
+                title: chain.name,
+                format: (formats.len() > 1).then_some(f.label),
+                types: formats.len() > 1,
+                accounts: !solana,
+                change: utxo.then_some(change != 0),
+                export: (!solana).then_some("6 to card"),
             }
-            (false, true) => "",
-            (false, false) => "1/3 account",
-        };
+            .draw(c)
+        });
+        #[cfg(feature = "board-q1")]
+        {
+            let mut key_hint = Line::new();
+            let _ = write!(
+                key_hint,
+                "{} QR   {} back",
+                display::CONFIRM_KEY,
+                display::CANCEL_KEY
+            );
+            let axes = match (utxo, solana) {
+                (true, _) => {
+                    if change == 0 {
+                        "1/3 account  0 change chain"
+                    } else {
+                        "1/3 account  0 receive chain"
+                    }
+                }
+                (false, true) => "",
+                (false, false) => "1/3 account",
+            };
 
-        let mut doc: heapless::Vec<catcard_ui::scroll::Line, 10> = heapless::Vec::new();
-        let _ = doc.push(catcard_ui::scroll::Line::title(chain.name));
-        if formats.len() > 1 {
-            let _ = doc.push(catcard_ui::scroll::Line::body(f.label).small());
+            let mut doc: heapless::Vec<catcard_ui::scroll::Line, 10> = heapless::Vec::new();
+            let _ = doc.push(catcard_ui::scroll::Line::title(chain.name));
+            if formats.len() > 1 {
+                let _ = doc.push(catcard_ui::scroll::Line::body(f.label).small());
+            }
+            let _ = doc.push(
+                catcard_ui::scroll::Line::body(path.as_str())
+                    .small()
+                    .wrapped(),
+            );
+            let _ = doc.push(catcard_ui::scroll::Line::body(shown.as_str()));
+            let _ = doc.push(catcard_ui::scroll::Line::body("up/down address").small());
+            if formats.len() > 1 {
+                let _ = doc.push(catcard_ui::scroll::Line::body("left/right type").small());
+            }
+            if !axes.is_empty() {
+                let _ = doc.push(catcard_ui::scroll::Line::body(axes).small());
+            }
+            // The typed axes, as on Bitcoin's explorer. Solana has no account axis to type
+            // into -- its account *is* the index -- and no export, because every one of its
+            // addresses needs the seed again and a file of them would be a screen full of
+            // unlock prompts.
+            let _ = doc.push(
+                catcard_ui::scroll::Line::body(match solana {
+                    true => "4 start idx",
+                    false => "2 account  4 start idx  6 to card",
+                })
+                .small(),
+            );
+            let _ = doc.push(catcard_ui::scroll::Line::body(key_hint.as_str()).small());
+            let view = catcard_ui::scroll::ScrollView::build(
+                &doc,
+                display::SCREEN_W,
+                display::SCREEN_H,
+                display::FONTS,
+            );
+            display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
         }
-        let _ = doc.push(catcard_ui::scroll::Line::body(path.as_str()).small());
-        let _ = doc.push(catcard_ui::scroll::Line::body(shown.as_str()));
-        let _ = doc.push(catcard_ui::scroll::Line::body("up/down address").small());
-        if formats.len() > 1 {
-            let _ = doc.push(catcard_ui::scroll::Line::body("left/right type").small());
-        }
-        if !axes.is_empty() {
-            let _ = doc.push(catcard_ui::scroll::Line::body(axes).small());
-        }
-        // The typed axes, as on Bitcoin's explorer. Solana has no account axis to type
-        // into -- its account *is* the index -- and no export, because every one of its
-        // addresses needs the seed again and a file of them would be a screen full of
-        // unlock prompts.
-        let _ = doc.push(
-            catcard_ui::scroll::Line::body(match solana {
-                true => "4 start idx",
-                false => "2 account  4 start idx  6 to card",
-            })
-            .small(),
-        );
-        let _ = doc.push(catcard_ui::scroll::Line::body(key_hint.as_str()).small());
-        let view = catcard_ui::scroll::ScrollView::build(
-            &doc,
-            display::SCREEN_W,
-            display::SCREEN_H,
-            display::FONTS,
-        );
-        display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
 
         wait_for_release(ui);
         'wait: loop {
@@ -8501,7 +8538,7 @@ fn custom_path(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'_>)
         match show_doc(ui, &lines, false, false) {
             DocExit::Selected(i) => {
                 if let Some((kind, text)) = addresses.get(i as usize) {
-                    crate::payuri::share_qr(ui, text.as_str(), kind.is_bech32());
+                    crate::payuri::share_qr(ui, text.as_str(), kind.is_bech32(), &shown);
                 }
             }
             _ => return,
@@ -8821,7 +8858,7 @@ fn address_explorer(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
         // is its key.
         let fixed = wallet.is_some() || tss.is_some();
         let mut buf = [0u8; address::MAX_ADDRESS_LEN];
-        let mut path = Line::new();
+        let mut path = PathText::new();
         let mut title: heapless::String<24> = heapless::String::new();
 
         let addr = if let Some(wallet) = wallet {
@@ -8905,64 +8942,89 @@ fn address_explorer(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
                 let _ = shown.push_str("(no address)");
             }
         }
-        // Name the keys the way the owner sees them. `5`/`8`/`7`/`9` is what the firmware
-        // reads, but the keypad prints arrows on those keys and the Q1 has real arrow keys,
-        // so digits here would send someone hunting for a number that is not the point.
-        //
-        // `2` is a digit and stays one: it is not on an axis, and the boards that have an
-        // NFC tag print a plain `2` on that key.
-        let mut key_hint = Line::new();
-        let _ = write!(
-            key_hint,
-            "{} QR   {} back",
-            display::CONFIRM_KEY,
-            display::CANCEL_KEY
-        );
-        #[cfg(not(feature = "board-mk3"))]
-        let _ = write!(key_hint, "   6 export");
+        #[cfg(not(feature = "board-q1"))]
+        display::draw(ui.panel, |c| {
+            catcard_ui::explorer::Explorer {
+                path: path.as_str(),
+                address: shown.as_str(),
+                title: title.as_str(),
+                format: None,
+                types: entries > 1,
+                accounts: !fixed,
+                change: Some(chain != 0),
+                export: match (cfg!(feature = "board-mk3"), fixed) {
+                    (true, true) => None,
+                    (true, false) => Some("6 to card"),
+                    (false, true) => Some("6 NFC"),
+                    (false, false) => Some("6 export"),
+                },
+            }
+            .draw(c)
+        });
+        #[cfg(feature = "board-q1")]
+        {
+            // Name the keys the way the owner sees them. `5`/`8`/`7`/`9` is what the firmware
+            // reads, but the keypad prints arrows on those keys and the Q1 has real arrow keys,
+            // so digits here would send someone hunting for a number that is not the point.
+            //
+            // `2` is a digit and stays one: it is not on an axis, and the boards that have an
+            // NFC tag print a plain `2` on that key.
+            let mut key_hint = Line::new();
+            let _ = write!(
+                key_hint,
+                "{} QR   {} back",
+                display::CONFIRM_KEY,
+                display::CANCEL_KEY
+            );
+            let _ = write!(key_hint, "   6 export");
 
-        // The address in the large face, everything else in the small one. It is the only
-        // thing on the screen worth reading carefully, and the elision costs less than the
-        // squint did -- the whole of it, in blocks of four, is one keypress away.
-        let mut doc: heapless::Vec<catcard_ui::scroll::Line, 10> = heapless::Vec::new();
-        let _ = doc.push(catcard_ui::scroll::Line::title(title.as_str()));
-        let _ = doc.push(catcard_ui::scroll::Line::body(path.as_str()).small());
-        let _ = doc.push(catcard_ui::scroll::Line::body(shown.as_str()));
-        let _ = doc.push(catcard_ui::scroll::Line::body("up/down address").small());
-        let _ = doc.push(catcard_ui::scroll::Line::body("left/right type").small());
-        // A multisig wallet has no account axis here: the account is fixed by the
-        // descriptor its cosigners agreed on, so offering to change it would be offering
-        // a different wallet's addresses under this one's name.
-        let _ = doc.push(
-            catcard_ui::scroll::Line::body(match (fixed, chain) {
-                (true, 0) => "0 change chain",
-                (true, _) => "0 receive chain",
-                (false, 0) => "1/3 account  0 change chain",
-                (false, _) => "1/3 account  0 receive chain",
-            })
-            .small(),
-        );
-        // The typed axes, on the three digits the arrows and the chain do not already
-        // use. `2` and `4` are what stock's "Account Number" and "Start Idx" rows do --
-        // type the number instead of stepping to it, which is the difference between
-        // reaching account 100 in one screen and in a hundred presses.
-        // Source: hw-reference/menu-map-mk4-mk5-q1-v5.6.2.md §AE [C]
-        let _ = doc.push(
-            catcard_ui::scroll::Line::body(if fixed {
-                "4 start idx"
-            } else {
-                "2 account  4 start idx  6 to card"
-            })
-            .small(),
-        );
-        let _ = doc.push(catcard_ui::scroll::Line::body(key_hint.as_str()).small());
-        let view = catcard_ui::scroll::ScrollView::build(
-            &doc,
-            display::SCREEN_W,
-            display::SCREEN_H,
-            display::FONTS,
-        );
-        display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
+            // The address in the large face, everything else in the small one. It is the only
+            // thing on the screen worth reading carefully, and the elision costs less than the
+            // squint did -- the whole of it, in blocks of four, is one keypress away.
+            let mut doc: heapless::Vec<catcard_ui::scroll::Line, 10> = heapless::Vec::new();
+            let _ = doc.push(catcard_ui::scroll::Line::title(title.as_str()));
+            let _ = doc.push(
+                catcard_ui::scroll::Line::body(path.as_str())
+                    .small()
+                    .wrapped(),
+            );
+            let _ = doc.push(catcard_ui::scroll::Line::body(shown.as_str()));
+            let _ = doc.push(catcard_ui::scroll::Line::body("up/down address").small());
+            let _ = doc.push(catcard_ui::scroll::Line::body("left/right type").small());
+            // A multisig wallet has no account axis here: the account is fixed by the
+            // descriptor its cosigners agreed on, so offering to change it would be offering
+            // a different wallet's addresses under this one's name.
+            let _ = doc.push(
+                catcard_ui::scroll::Line::body(match (fixed, chain) {
+                    (true, 0) => "0 change chain",
+                    (true, _) => "0 receive chain",
+                    (false, 0) => "1/3 account  0 change chain",
+                    (false, _) => "1/3 account  0 receive chain",
+                })
+                .small(),
+            );
+            // The typed axes, on the three digits the arrows and the chain do not already
+            // use. `2` and `4` are what stock's "Account Number" and "Start Idx" rows do --
+            // type the number instead of stepping to it, which is the difference between
+            // reaching account 100 in one screen and in a hundred presses.
+            // Source: hw-reference/menu-map-mk4-mk5-q1-v5.6.2.md §AE [C]
+            let _ = doc.push(
+                catcard_ui::scroll::Line::body(if fixed {
+                    "4 start idx"
+                } else {
+                    "2 account  4 start idx  6 to card"
+                })
+                .small(),
+            );
+            let _ = doc.push(catcard_ui::scroll::Line::body(key_hint.as_str()).small());
+            let view = catcard_ui::scroll::ScrollView::build(
+                &doc,
+                display::SCREEN_W,
+                display::SCREEN_H,
+                display::FONTS,
+            );
+            display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
+        }
 
         wait_for_release(ui);
         'wait: loop {
@@ -8982,7 +9044,7 @@ fn address_explorer(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui
                                 Some(w) => w.kind == catcard_wallet::multisig::Kind::P2wsh,
                                 None => kind.is_bech32(),
                             };
-                            crate::payuri::share_qr(ui, text, bech32);
+                            crate::payuri::share_qr(ui, text, bech32, &path);
                         }
                         break 'wait;
                     }

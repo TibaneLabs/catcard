@@ -52,7 +52,17 @@ const SCREENS: &[Preview] = &[
     Preview {
         name: "address",
         palette: GREYS,
-        paint: address,
+        paint: |c| address(c, ""),
+    },
+    Preview {
+        name: "address-qr",
+        palette: GREYS,
+        paint: |c| address(c, "m/84'/1'/0'/0/0"),
+    },
+    Preview {
+        name: "address-qr-long",
+        palette: GREYS,
+        paint: |c| address(c, "m/48'/2147483647'/2147483647'/2147483647'/1/2147483647"),
     },
     Preview {
         name: "review",
@@ -197,19 +207,20 @@ fn approval(c: &mut Surface<'_>) {
 
 // Deliberately invalid checksum so a fixture cannot be used for payments.
 const SAMPLE: &str = "TB1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7K000000";
-fn address(c: &mut Surface<'_>) {
+fn address(c: &mut Surface<'_>, path: &str) {
     const N: usize = QrEncoder::buffer_len(Version::new(8).unwrap());
     let (mut scratch, mut storage) = ([0; N], [0; N]);
     let (grid, _) = QrEncoder::new()
         .encode_text_into(SAMPLE.as_bytes(), EcLevel::M, &mut scratch, &mut storage)
         .unwrap();
-    widgets::qr_with_text(
+    widgets::qr_with_caption(
         c,
         (FONTS.body, FONTS.small),
         FONTS.gap,
         grid.width(),
         |x, y| grid.get(x, y),
         SAMPLE,
+        path,
     )
     .unwrap();
 }
