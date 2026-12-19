@@ -10,6 +10,9 @@
 //! Drawn in the icon palette (`art::menuicons::PALETTE`), where text levels and the art's
 //! colours share one table, the way the picture pages already draw.
 
+mod tss;
+pub use tss::TssPrompt;
+
 use crate::art::indexed::{Indexed, draw_indexed};
 use crate::canvas::Canvas;
 use crate::face::Face;
