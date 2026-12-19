@@ -82,9 +82,9 @@ pub fn columns(len: usize) -> usize {
     len.div_ceil(ROWS).max(1)
 }
 
-/// How many windows' worth of columns there are, for the dots along the bottom.
+/// One dot per reachable window. Each horizontal step reveals one column.
 pub fn pages(len: usize) -> usize {
-    columns(len).div_ceil(COLS).max(1)
+    columns(len).saturating_sub(COLS) + 1
 }
 
 /// Which of the window's cells a visible index occupies, left to right, top to bottom.
@@ -181,16 +181,8 @@ pub fn render<C: Canvas + ?Sized>(
 
 /// Draw one page of a strip of pages: the cells given, plus what says there are others.
 ///
-/// `cells` is this page's cells and `selected` is the index within them, or out of range
-/// for a page with no cursor on it. `page` and `pages` are where this one is in the
-/// strip, which is what the edge hints and the dots are drawn from.
-///
-/// **The pages are beside each other, not stacked.** Moving off the right of one lands
-/// on the left of the next, so the hint that there is more says which way to go: a
-/// chevron over a band of background that lifts toward the edge, on whichever sides have
-/// a page. The dots along the bottom say how many there are and which this is -- the
-/// same thing the `1/2` in the corner used to say, in something the eye reads without
-/// stopping on it.
+/// `selected` is relative to the visible cells, or outside them when Help has
+/// focus. The edge arrows and dots describe the window starting at `off`.
 #[allow(clippy::too_many_arguments)] // two faces, the cells, and where in the strip
 pub fn render_page<C: Canvas + ?Sized>(
     canvas: &mut C,
@@ -236,6 +228,17 @@ pub fn render_page_with<C: Canvas + ?Sized>(
     let body = if more { h - DOTS_H.min(h) } else { h };
     // `cells` is the window: the columns from `off`, laid out down each one in turn,
     // which is the order they are numbered in.
+    // One face for every label on the page: if one has to drop to the small face, they
+    // all do, so the page reads as a row of names rather than some of them shouting.
+    let font = {
+        let any = cells.iter().enumerate().take(CELLS).any(|(i, cell)| {
+            let at = cell_rect(slot(i), w, body);
+            let room = at.w.saturating_sub(2 * LABEL_GAP);
+            let tall = at.h.saturating_sub(ICON + LABEL_GAP);
+            !core::ptr::addr_eq(Label::fit(font, small, cell.label, room, tall).face, font)
+        });
+        if any { small } else { font }
+    };
     for (i, cell) in cells.iter().enumerate().take(CELLS) {
         draw_cell(
             canvas,
@@ -254,9 +257,7 @@ pub fn render_page_with<C: Canvas + ?Sized>(
         if off + COLS < columns {
             edge_hint(canvas, body, true);
         }
-        // The dots say how far along the strip the window is, in windows' worth --
-        // which is what a person counts, rather than columns they cannot see.
-        dots(canvas, off / COLS, pages(len));
+        dots(canvas, off, pages(len));
     }
 }
 
@@ -264,7 +265,7 @@ pub fn render_page_with<C: Canvas + ?Sized>(
 const DOTS_H: usize = 10;
 
 /// Columns at each side of the grid that belong to the screen rather than to the strip of
-/// columns: the shaded band and the chevron that say there is more that way. When the
+/// columns: the chevrons that say there is more that way. When the
 /// strip slides, these are held still -- the panel's fixed areas -- so the hint stays put
 /// while the icons move under it. Everything [`edge_hint`] draws is inside them.
 pub const EDGE: usize = 16;
@@ -276,75 +277,55 @@ pub fn dots_rows(h: usize, len: usize) -> Option<(usize, usize)> {
     (columns(len) > COLS && h > DOTS_H).then(|| (h - DOTS_H, DOTS_H))
 }
 
-/// How wide the shaded band at an edge is.
-const HINT_W: usize = 8;
-/// Half the chevron's height, and how far it reaches in from the edge.
-const CHEVRON: usize = 10;
-/// How thick the chevron's strokes are. Two pixels is a hairline at this size; three
-/// reads as a mark somebody drew.
-const STROKE: usize = 3;
+/// Keep the arrows in the dot strip, clear of the selection corners.
+const CHEVRON: usize = 4;
+const STROKE: usize = 2;
+const HINT_W: usize = CHEVRON + STROKE + 2;
 
-/// The mark that says the pages carry on this way: a chevron over a shaded band.
-///
-/// The chevron is the message and the band is what makes it findable -- the eye lands on
-/// an edge that is a different shade before it lands on anything drawn at one.
-///
-/// **Dithered, not shaded.** This screen is drawn through the artwork's palette, whose
-/// middle entries are a coin's blue and a cat's orange rather than steps of a ramp --
-/// there is no "slightly lighter than the background" to ask for. So the band is ink
-/// scattered thinly on the background, which is a shade at any palette, and kept light
-/// enough that it reads as a shadow rather than as a dashed border.
-fn edge_hint<C: Canvas + ?Sized>(canvas: &mut C, h: usize, right: bool) {
-    /// The ordered-dither matrix, 4x4: a pixel is set where the threshold beats it.
-    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+fn edge_hint<C: Canvas + ?Sized>(canvas: &mut C, body: usize, right: bool) {
     let w = canvas.width();
-    if w < 2 * HINT_W || h < 4 * CHEVRON {
+    if w < 2 * HINT_W || canvas.height().saturating_sub(body) < DOTS_H {
         return;
     }
-    for step in 0..HINT_W {
-        // A quarter of the pixels against the edge, none of them by the inner side.
-        let density = 4u8.saturating_sub((step * 4 / HINT_W) as u8);
-        let x = if right { w - 1 - step } else { step };
-        for y in 0..h {
-            if BAYER[y % 4][x % 4] < density {
-                canvas.put(x, y, INK);
-            }
-        }
-    }
-    // The chevron: a tip at the edge and two arms running back from it, so it points
-    // the way the next page is.
-    let mid = h / 2;
+    let mid = body + DOTS_H / 2;
     for k in 0..CHEVRON {
         let dx = 2 + k;
         let x = if right { w - dx - STROKE } else { dx };
-        canvas.fill_rect(x, mid - k - STROKE / 2, STROKE, STROKE, INK);
-        canvas.fill_rect(x, mid + k - STROKE / 2, STROKE, STROKE, INK);
+        canvas.fill_rect(
+            x,
+            mid - k - STROKE / 2,
+            STROKE,
+            STROKE,
+            crate::theme::SECONDARY,
+        );
+        canvas.fill_rect(
+            x,
+            mid + k - STROKE / 2,
+            STROKE,
+            STROKE,
+            crate::theme::SECONDARY,
+        );
     }
 }
 
-/// One dot per page along the bottom, the current one filled.
+/// One dot per window along the bottom, with the current one in amber.
 fn dots<C: Canvas + ?Sized>(canvas: &mut C, page: usize, pages: usize) {
     const R: usize = 3;
     const GAP: usize = 5;
     let (w, h) = (canvas.width(), canvas.height());
     let span = pages * R + (pages - 1) * GAP;
-    if span > w || h < R + 2 {
+    if span + 2 * HINT_W > w || h < DOTS_H {
         return;
     }
-    let y = h - R - 1;
+    let y = h - DOTS_H + (DOTS_H - R) / 2;
     let mut x = (w - span) / 2;
     for i in 0..pages {
-        // The page you are on is a filled square; the others are its four corners, which
-        // is the same shape with less of it. Ink either way -- the palette here has no
-        // dim (see `edge_hint`).
-        if i == page {
-            canvas.fill_rect(x, y, R, R, INK);
+        let ink = if i == page {
+            crate::theme::FOCUS
         } else {
-            canvas.put(x, y, INK);
-            canvas.put(x + R - 1, y, INK);
-            canvas.put(x, y + R - 1, INK);
-            canvas.put(x + R - 1, y + R - 1, INK);
-        }
+            crate::theme::RULE
+        };
+        canvas.fill_rect(x, y, R, R, ink);
         x += R + GAP;
     }
 }
@@ -361,7 +342,8 @@ fn draw_cell<C: Canvas + ?Sized>(
 ) {
     // How the label is going to be set, which decides how tall the block is.
     let room = at.w.saturating_sub(2 * LABEL_GAP);
-    let label = Label::fit(font, small, cell.label, room);
+    let tall = at.h.saturating_sub(ICON + LABEL_GAP);
+    let label = Label::fit(font, small, cell.label, room, tall);
 
     // Icon and label as one block, centred in what the cell has. Where the cell is too
     // short for both the label wins: a nameless picture is a guess, a named empty box is
@@ -381,7 +363,14 @@ fn draw_cell<C: Canvas + ?Sized>(
         }
         let tw = width_of(label.face, line);
         let tx = at.x + at.w.saturating_sub(tw) / 2;
-        draw_text_in(canvas, label.face, tx, y, line, INK);
+        draw_text_in(
+            canvas,
+            label.face,
+            tx,
+            y,
+            line,
+            if selected { crate::theme::FOCUS } else { INK },
+        );
         y += label.face.line_height();
     }
 
@@ -397,6 +386,11 @@ fn draw_cell<C: Canvas + ?Sized>(
 /// card" had a row to itself. So a caption that does not fit is tried again over two
 /// lines, and then in the smaller face, and only then cut. Cutting first is what turned
 /// `Analyze RNG` into `Analyze R`.
+///
+/// Two lines have to fit down the cell as well as across it. Under the help strip, with
+/// a page of dots, two lines of the large face do not, and the second was dropped where
+/// it ran off -- `Analyze RNG` came out as `Analyze`, which is worse than cut, because it
+/// looks whole.
 struct Label<'a> {
     face: &'a dyn Face,
     first: &'a str,
@@ -404,7 +398,13 @@ struct Label<'a> {
 }
 
 impl<'a> Label<'a> {
-    fn fit(font: &'a dyn Face, small: &'a dyn Face, text: &'a str, room: usize) -> Self {
+    fn fit(
+        font: &'a dyn Face,
+        small: &'a dyn Face,
+        text: &'a str,
+        room: usize,
+        tall: usize,
+    ) -> Self {
         for face in [font, small] {
             if width_of(face, text) <= room {
                 return Label {
@@ -416,7 +416,8 @@ impl<'a> Label<'a> {
             // At a space, so the break is between words rather than inside one. The
             // last space that leaves both halves fitting wins; a single long word has
             // none and falls through to the next face.
-            if let Some((a, b)) = split_to_fit(face, text, room) {
+            let two_fit = 2 * face.line_height() <= tall;
+            if let Some((a, b)) = split_to_fit(face, text, room).filter(|_| two_fit) {
                 return Label {
                     face,
                     first: a,
@@ -491,7 +492,7 @@ fn frame<C: Canvas + ?Sized>(canvas: &mut C, at: &Rect) {
     }
     let (x0, y0) = (at.x + INSET, at.y + INSET);
     let (x1, y1) = (at.x + at.w - INSET - 1, at.y + at.h - INSET - 1);
-    let mark: Level = INK;
+    let mark: Level = crate::theme::FOCUS;
     for (cx, cy, dx, dy) in [
         (x0, y0, 1isize, 1isize),
         (x1, y0, -1, 1),

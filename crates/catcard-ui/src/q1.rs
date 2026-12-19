@@ -3,11 +3,11 @@
 use crate::canvas::{Canvas, Inset, Level, PAPER};
 use crate::icons::{KeyMark, draw_answer_row};
 use crate::scroll::{self, Fonts, ScrollView, Size};
-use crate::st7789::{SLATE, WIDTH, rgb565};
+use crate::st7789::WIDTH;
 
 /// Reserved status rows, including the separator.
 pub const BAR_H: usize = 16;
-pub const STRIP_INK: Level = 9;
+pub const STRIP_INK: Level = crate::theme::SECONDARY;
 // Q1 labels match the printed keys. Source: hw-reference/gpio-peripherals.md §Q/Q1 [C].
 pub const CONFIRM: KeyMark = KeyMark::Word("ENTER");
 pub const CANCEL: KeyMark = KeyMark::Word("CANCEL");
@@ -36,12 +36,8 @@ pub fn columns(
     write!(out, "{label} {value:>width$}")
 }
 
-/// The review uses plain bitmap fonts. Reserve one shade for warning text.
-pub const REVIEW_PALETTE: [u16; 16] = {
-    let mut palette = SLATE;
-    palette[scroll::WARNING as usize] = rgb565(31, 42, 5);
-    palette
-};
+/// Use the same warning colour in reviews and lists.
+pub const REVIEW_PALETTE: [u16; 16] = crate::theme::LIST;
 
 /// Draw the review inside the content area, keeping its actions fixed at the
 /// foot. The resulting viewport also governs which action ENTER will take.

@@ -245,9 +245,7 @@ pub fn picture_row(panel: &mut Panel, x: usize, y: usize, row: &[u16]) {
 
 /// What surrounds a picture, and what a transparent pixel in one is composited onto.
 ///
-/// The icons' own background (#303030) rather than black or white: a logo drawn for a
-/// light page and one drawn for a dark page are both still visible against it, and it is
-/// what the rest of this firmware's artwork sits on.
+/// Keep the neutral surround for external pictures and transparent logos.
 #[cfg(feature = "board-q1")]
 pub const SURROUND: u16 = catcard_ui::st7789::rgb565(0x30, 0x30, 0x30);
 
@@ -511,7 +509,7 @@ static mut MARKS: Option<Marks> = None;
 /// The canvas is 4 bits a pixel and the panel 16 (COLMOD `0x05`, RGB565 -- display.md §Q1
 /// init step 3 [C]), so a logo with its own colours does not go through the canvas:
 /// [`catcard_ui::scroll::render`] leaves its space empty, and each is decoded here --
-/// blended onto the row's own background, black or the amber selection bar -- and handed
+/// blended onto the row's own background, black or the white selection bar -- and handed
 /// to the flush as a [`catcard_ui::st7789::Overlay`], which puts it into the row's pixels
 /// as the row goes out.
 ///
@@ -520,14 +518,11 @@ static mut MARKS: Option<Marks> = None;
 /// Now each pixel reaches the panel once, already final, and a row whose canvas and logo
 /// are both unchanged is not sent at all.
 #[cfg(feature = "board-q1")]
-pub fn draw_with_marks(
-    panel: &mut Panel,
-    view: &catcard_ui::scroll::ScrollView<'_>,
-    f: impl FnOnce(&mut Surface<'_>),
-) {
+fn draw_with_marks(panel: &mut Panel, view: &catcard_ui::scroll::ScrollView<'_>, strip: Strip) {
+    let focused = strip != Strip::Focused;
     use catcard_ui::art::rgba;
     reset_origin(panel);
-    let palette = &catcard_ui::st7789::SLATE;
+    let palette = &catcard_ui::theme::LIST;
 
     // Exactly what this frame's marks need, and nothing for a list with none: every
     // document screen comes through here.
@@ -554,7 +549,7 @@ pub fn draw_with_marks(
                 if w > MARK_SIDE || h > MARK_SIDE || at.is_full() {
                     continue;
                 }
-                let bg = if shown.selected {
+                let bg = if focused && shown.selected {
                     palette[15]
                 } else {
                     palette[0]
@@ -578,7 +573,11 @@ pub fn draw_with_marks(
         });
     // SAFETY: foreground, single core, not inside a draw.
     unsafe { *core::ptr::addr_of_mut!(MARKS) = marks };
-    draw_keeping_marks(panel, palette, f);
+    draw_keeping_marks(panel, palette, |c| {
+        strip_frame(c, strip, STRIP_INK, |b| {
+            catcard_ui::scroll::render_with_focus(b, view, focused)
+        })
+    });
 }
 
 /// Whether a waiting screen whose sweep cannot start hands the Q1's bus to the GPU
@@ -1180,18 +1179,7 @@ pub const LAYOUT: catcard_ui::widgets::Layout<'static> = catcard_ui::widgets::La
 /// On the mono panel the title and body are the same 7x14 face -- bigger than the old
 /// 4x6 body, so menus and words read at arm's length.
 #[cfg(not(feature = "board-q1"))]
-pub const FONTS: catcard_ui::scroll::Fonts<'static> = catcard_ui::scroll::Fonts {
-    title: &catcard_ui::font::peep7x14::FONT,
-    body: &catcard_ui::font::peep7x14::FONT,
-    small: &catcard_ui::font::misc4x6::FONT,
-    gap: 1,
-    margin: 2,
-    // One bit a pixel on the glass: a row's mark is drawn in its own one-bit art.
-    colour: false,
-    // Three columns of a 128-wide row, which is as much as this panel can give up, and
-    // on two colours a wider bar is a wall. The track is dotted -- see `scroll`.
-    scrollbar: 3,
-};
+pub use catcard_ui::mk::{CANCEL, CONFIRM, FONTS};
 /// Panel height in pixels, for sizing a pager window against a layout at runtime (the
 /// number of rows depends on the body face, which the words layout changes).
 #[cfg(not(feature = "board-q1"))]
@@ -1265,9 +1253,7 @@ pub fn strip_frame<C: catcard_ui::canvas::Canvas + ?Sized>(
 pub fn draw_list(panel: &mut Panel, view: &catcard_ui::scroll::ScrollView<'_>, strip: Strip) {
     // Full-colour marks go out inside the frame, not after it; see `draw_with_marks`.
     #[cfg(feature = "board-q1")]
-    draw_with_marks(panel, view, |c| {
-        strip_frame(c, strip, STRIP_INK, |b| catcard_ui::scroll::render(b, view))
-    });
+    draw_with_marks(panel, view, strip);
     #[cfg(not(feature = "board-q1"))]
     {
         let _ = strip;
@@ -1301,16 +1287,6 @@ pub const GLIDE_FRAMES: usize = 3;
 #[cfg(feature = "board-q1")]
 pub const GLIDE_PAUSE_CYCLES: u32 = 0;
 
-/// What this board's confirm key is labelled with. The mk pads carry a tick moulded into
-/// the cap; the Q1's key is printed ENTER.
-/// Source: gpio-peripherals.md §Q/Q1 "Key decode" [C] for the Q1 legend.
-#[cfg(not(feature = "board-q1"))]
-pub const CONFIRM: catcard_ui::icons::KeyMark =
-    catcard_ui::icons::KeyMark::Icon(&catcard_ui::icons::CHECK);
-/// What this board's cancel key is labelled with: a cross moulded into the cap.
-#[cfg(not(feature = "board-q1"))]
-pub const CANCEL: catcard_ui::icons::KeyMark =
-    catcard_ui::icons::KeyMark::Icon(&catcard_ui::icons::CROSS);
 /// What to call the confirm key in a line of running text, as it is marked on this board.
 #[cfg(not(feature = "board-q1"))]
 pub const CONFIRM_KEY: &str = "y";
@@ -1354,13 +1330,9 @@ static DRAWING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool:
 /// one. A flush that fails is not worth stopping for -- the device is still reachable over
 /// USB, and the next draw tries again.
 ///
-/// Every ordinary screen paints in [`SLATE`](catcard_ui::st7789::SLATE): white on the
-/// `#303030` the icons are drawn on, so a list of rows and a grid of pictures are the
-/// same surface. The splash and About screens are the exception -- they draw through the
-/// artwork's own palette, which has that same background at index 0 and its own colours
-/// above it.
+/// Lists and the icon grid share a background. Artwork has its own palette.
 pub fn draw(panel: &mut Panel, f: impl FnOnce(&mut Surface<'_>)) {
-    draw_with(panel, &catcard_ui::st7789::SLATE, f)
+    draw_with(panel, &catcard_ui::theme::LIST, f)
 }
 
 /// [`draw`], with the content drawn through a palette of the screen's choosing.
@@ -1458,12 +1430,13 @@ pub const FIELD_TOP: usize = 42;
 pub const FIELD_TOP: usize = 12;
 
 /// Draw a screen that takes typing: the menu's grey page, so every one of them looks
-/// like the same device, and white text over it.
+/// like the same device, and white text over it -- through [`PAGE`](catcard_ui::theme::PAGE),
+/// the icons' colours plus the text roles, so a page can carry art and a grey caption.
 ///
 /// On the OLED there is one palette and this is [`draw`].
 pub fn draw_field_page(panel: &mut Panel, f: impl FnOnce(&mut Surface<'_>)) {
     #[cfg(feature = "board-q1")]
-    draw_with(panel, &catcard_ui::art::menuicons::PALETTE, f);
+    draw_with(panel, &catcard_ui::theme::PAGE, f);
     #[cfg(not(feature = "board-q1"))]
     draw(panel, f);
 }
