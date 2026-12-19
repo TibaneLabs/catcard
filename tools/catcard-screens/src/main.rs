@@ -1,8 +1,10 @@
 //! Deterministic screen previews. Fixtures are local to this binary. No board,
 //! wallet, keys or transaction files are read.
+mod mk;
 mod png;
 
 use anyd::codes::qr::{EcLevel, QrEncoder, Version};
+use anyhow::{Context, Result, bail};
 use catcard_ui::{
     approval::{self, Approval},
     art::menuicons as art,
@@ -17,7 +19,9 @@ use catcard_ui::{
     text::{centred, draw_text},
     widgets::{self, Layout},
 };
-use std::{env, fs, io, path::PathBuf};
+use clap::{Parser, ValueEnum};
+use std::fmt::Write as _;
+use std::path::PathBuf;
 
 type Surface<'a> = Inset<'a, Gray320x240>;
 
@@ -245,23 +249,89 @@ fn review(c: &mut Surface<'_>, end: bool) {
     }
 }
 
-fn main() -> io::Result<()> {
-    let mut args = env::args_os().skip(1);
-    let dir = args
-        .next()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "out/screens".into());
-    if args.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "usage: cargo screens -- [directory]",
-        ));
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Board {
+    Q1,
+    Mk3,
+    Mk4,
+    Mk5,
+}
+
+#[derive(Parser)]
+#[command(about = "Render CatCard's Q1 and Mk screens to PNG")]
+struct Args {
+    /// Target display and menu variant.
+    #[arg(long, value_enum, default_value = "q1")]
+    board: Board,
+    /// Only scenes whose name contains one of these.
+    #[arg(long)]
+    filter: Vec<String>,
+    /// Where the PNGs and index.html go.
+    #[arg(default_value = "out/screens")]
+    out: PathBuf,
+    /// Pixels per panel pixel.
+    #[arg(long, default_value_t = 1)]
+    scale: usize,
+    /// List the scenes and exit.
+    #[arg(long)]
+    list: bool,
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    if !(1..=8).contains(&args.scale) {
+        bail!("--scale must be 1 to 8");
     }
-    fs::create_dir_all(&dir)?;
-    for screen in SCREENS {
-        let path = dir.join(format!("{}.png", screen.name));
-        fs::write(&path, png::encode(&screen.pixels()))?;
+    if args.board != Board::Q1 {
+        return mk::run(&args);
+    }
+    let chosen: Vec<&Preview> = SCREENS
+        .iter()
+        .filter(|s| args.filter.is_empty() || args.filter.iter().any(|f| s.name.contains(f)))
+        .collect();
+    if args.list {
+        for s in chosen {
+            println!("{}", s.name);
+        }
+        return Ok(());
+    }
+    if chosen.is_empty() {
+        bail!("no scene matches {:?}; --list shows them", args.filter);
+    }
+    std::fs::create_dir_all(&args.out)
+        .with_context(|| format!("creating {}", args.out.display()))?;
+    for s in &chosen {
+        let pixels = s.pixels();
+        let path = args.out.join(format!("{}.png", s.name));
+        std::fs::write(&path, png::encode::<WIDTH, HEIGHT>(&pixels, args.scale))
+            .with_context(|| format!("writing {}", path.display()))?;
         println!("{}", path.display());
     }
+    let index = args.out.join("index.html");
+    std::fs::write(&index, contact_sheet(&chosen, args.scale))
+        .with_context(|| format!("writing {}", index.display()))?;
+    println!("{}", index.display());
     Ok(())
+}
+
+/// Every scene on one page, at the size it was rendered.
+fn contact_sheet(chosen: &[&Preview], scale: usize) -> String {
+    let (w, h) = (320 * scale, 240 * scale);
+    let mut s = String::from(
+        "<!doctype html><meta charset=utf-8><title>CatCard Q1 screens</title>\
+         <style>body{background:#181818;color:#ddd;font:14px system-ui;margin:24px}\
+         main{display:flex;flex-wrap:wrap;gap:24px}figure{margin:0}\
+         img{image-rendering:pixelated;border-radius:6px;box-shadow:0 0 0 8px #000}\
+         figcaption{margin-top:14px}b{color:#fff}</style><h1>CatCard Q1 screens</h1><main>",
+    );
+    for sc in chosen {
+        let _ = write!(
+            s,
+            "<figure><img src=\"{n}.png\" width={w} height={h} alt=\"{n}\">\
+             <figcaption><b>{n}</b></figcaption></figure>",
+            n = sc.name,
+        );
+    }
+    s.push_str("</main>\n");
+    s
 }

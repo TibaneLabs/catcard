@@ -1,6 +1,6 @@
 [package]
 name = "catcard-screens"
-description = "Render Q1 previews with the firmware's display widgets"
+description = "Render Q1 and Mk previews with the firmware's display widgets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,9 @@ publish = false
 
 [dependencies]
 anyd.workspace = true
-catcard-ui.workspace = true
+catcard-ui = { workspace = true, features = ["colour-marks"] }
+clap.workspace = true
+anyhow.workspace = true
 catcard-png.workspace = true
 compcol.workspace = true
 outscript.workspace = true
