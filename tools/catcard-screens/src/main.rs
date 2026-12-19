@@ -1,6 +1,7 @@
 //! Deterministic screen previews. Fixtures are local to this binary. No board,
 //! wallet, keys or transaction files are read.
 mod png;
+mod tx;
 
 use anyd::codes::qr::{EcLevel, QrEncoder, Version};
 use catcard_ui::{
@@ -55,15 +56,47 @@ const SCREENS: &[Preview] = &[
         paint: address,
     },
     Preview {
-        name: "review",
+        name: "scroll-choice",
         palette: q1::REVIEW_PALETTE,
-        paint: |c| review(c, false),
+        paint: scroll_choice,
     },
-    Preview {
-        name: "review-end",
-        palette: q1::REVIEW_PALETTE,
-        paint: |c| review(c, true),
-    },
+    tx::preview("tx-review", |c| tx::paint(c, tx::Example::Payment, 0)),
+    tx::preview("tx-review-end", |c| tx::paint(c, tx::Example::Payment, 1)),
+    tx::preview("tx-single", |c| tx::paint(c, tx::Example::Single, 0)),
+    tx::preview("tx-single-end", |c| tx::paint(c, tx::Example::Single, 1)),
+    tx::preview("tx-consolidate-output", |c| {
+        tx::paint(c, tx::Example::Consolidate, 0)
+    }),
+    tx::preview("tx-consolidate", |c| {
+        tx::paint(c, tx::Example::Consolidate, 1)
+    }),
+    tx::preview("review", |c| tx::paint(c, tx::Example::Warning, 0)),
+    tx::preview("tx-warning-outputs", |c| {
+        tx::paint(c, tx::Example::Warning, 1)
+    }),
+    tx::preview("tx-warning-path", |c| tx::paint(c, tx::Example::Warning, 2)),
+    tx::preview("review-end", |c| tx::paint(c, tx::Example::Warning, 3)),
+    tx::preview("tx-unknown", |c| tx::paint(c, tx::Example::Unknown, 0)),
+    tx::preview("tx-unknown-details", |c| {
+        tx::paint(c, tx::Example::Unknown, 1)
+    }),
+    tx::preview("tx-unknown-outputs", |c| {
+        tx::paint(c, tx::Example::Unknown, 2)
+    }),
+    tx::preview("tx-unknown-end", |c| tx::paint(c, tx::Example::Unknown, 3)),
+    tx::preview("tx-big", |c| tx::paint(c, tx::Example::Batch, 0)),
+    tx::preview("tx-big-first", |c| tx::paint(c, tx::Example::Batch, 1)),
+    tx::preview("tx-big-03", |c| tx::paint(c, tx::Example::Batch, 2)),
+    tx::preview("tx-big-mid", |c| tx::paint(c, tx::Example::Batch, 3)),
+    tx::preview("tx-big-page-end", |c| tx::paint(c, tx::Example::Batch, 4)),
+    tx::preview("tx-big-09", |c| tx::paint(c, tx::Example::Batch, 5)),
+    tx::preview("tx-big-change", |c| tx::paint(c, tx::Example::Batch, 6)),
+    tx::preview("tx-big-path", |c| tx::paint(c, tx::Example::Batch, 7)),
+    tx::preview("tx-big-13", |c| tx::paint(c, tx::Example::Batch, 8)),
+    tx::preview("tx-big-15", |c| tx::paint(c, tx::Example::Batch, 9)),
+    tx::preview("tx-big-17", |c| tx::paint(c, tx::Example::Batch, 10)),
+    tx::preview("tx-big-19", |c| tx::paint(c, tx::Example::Batch, 11)),
+    tx::preview("tx-big-last", |c| tx::paint(c, tx::Example::Batch, 12)),
 ];
 
 impl Preview {
@@ -214,35 +247,16 @@ fn address(c: &mut Surface<'_>) {
     .unwrap();
 }
 
-fn review(c: &mut Surface<'_>, end: bool) {
-    let sending = columns("Sending", "0.01000000 BTC", Size::Body);
-    let change = columns("Change", "0.00500000 BTC", Size::Body);
-    let fee = columns("Fee 7% HIGH", "0.00070000 BTC", Size::Body);
-    let to = columns("#1 to", "0.01000000 BTC", Size::Small);
-    let back = columns("#2 change", "0.00500000 BTC", Size::Small);
+// The generic scrolling decision screen is still used outside Bitcoin signing.
+fn scroll_choice(c: &mut Surface<'_>) {
+    let amount = columns("Amount", "1000 sats", Size::Body);
     let lines = [
-        Line::title("Sign transaction"),
-        Line::body(&sending),
-        Line::body(&change),
-        Line::body(&fee).warning(),
-        Line::body("2 of 2 inputs ours").small(),
-        Line::body(&to).small(),
-        Line::body(SAMPLE).small(),
-        Line::body(&back).small(),
-        Line::body("TB1P0XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ000000").small(),
-        Line::body("unusual change path m/86h/1h/0h/1/22000: index far past inputs")
-            .small()
-            .warning(),
-    ]
-    .map(Line::wrapped);
+        Line::title("Confirm"),
+        Line::body(&amount),
+        Line::body("Check the amount before accepting.").wrapped(),
+    ];
     let mut view = ScrollView::build(&lines, c.width(), c.height(), FONTS);
-    assert!(view.whole());
-    q1::review(c, &mut view, "sign");
-    assert!(!view.at_end());
-    if end {
-        view.set_off(view.max_off());
-        q1::review(c, &mut view, "sign");
-    }
+    q1::review(c, &mut view, "accept");
 }
 
 fn main() -> io::Result<()> {
