@@ -25,6 +25,7 @@ pub mod helpstrip;
 pub mod icons;
 pub mod keypad;
 pub mod menu;
+pub mod mk;
 pub mod nav;
 pub mod pager;
 pub mod pinentry;
