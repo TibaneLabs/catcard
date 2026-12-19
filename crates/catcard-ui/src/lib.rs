@@ -40,6 +40,7 @@ pub mod statusbar;
 pub mod sweep;
 pub mod text;
 pub mod textentry;
+pub mod theme;
 pub mod widgets;
 
 pub use art::Bitmap;
