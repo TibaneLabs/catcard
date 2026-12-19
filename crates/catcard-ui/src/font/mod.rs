@@ -16,6 +16,7 @@
 //! the distribution non-compliant, so it is not optional.
 
 pub mod misc4x6;
+pub(crate) mod mk;
 pub mod peep10x20;
 pub mod peep7x14;
 
