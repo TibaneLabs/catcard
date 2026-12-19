@@ -339,6 +339,118 @@ pub fn draw_paw_trail_in<C: crate::canvas::Canvas + ?Sized>(
     }
 }
 
+/// The Q1 login paw, reduced from 27×30 to 20×22 by tools/artgen/paw.py
+/// to fit six prints in each half of the PIN prompt.
+pub(crate) const PIN_PAW: Bitmap = Bitmap {
+    width: 20,
+    height: 22,
+    bytes_per_row: 3,
+    // ....................
+    // ..........###.......
+    // .........#####......
+    // ........######......
+    // ........#####.......
+    // ....##...###..##....
+    // ...####...#..####...
+    // .#######....######..
+    // .#######....######..
+    // .#########..####....
+    // ..#########.........
+    // ..#########.........
+    // ..#########..#####..
+    // .#########...#####..
+    // .#########...#####..
+    // .#######............
+    // ..#####...###.......
+    // ...####...###.......
+    // .........######.....
+    // ..........#####.....
+    // ..........####......
+    // ....................
+    pixels: &[
+        0x00, 0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x7C, 0x00, 0x00, 0xFC, 0x00, 0x00, 0xF8, 0x00,
+        0x0C, 0x73, 0x00, 0x1E, 0x27, 0x80, 0x7F, 0x0F, 0xC0, 0x7F, 0x0F, 0xC0, 0x7F, 0xCF, 0x00,
+        0x3F, 0xE0, 0x00, 0x3F, 0xE0, 0x00, 0x3F, 0xE7, 0xC0, 0x7F, 0xC7, 0xC0, 0x7F, 0xC7, 0xC0,
+        0x7F, 0x00, 0x00, 0x3E, 0x38, 0x00, 0x1E, 0x38, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x3E, 0x00,
+        0x00, 0x3C, 0x00, 0x00, 0x00, 0x00,
+    ],
+};
+
+/// Radius of a typed place's dot in a [`draw_dot_row`], at scale 1.
+pub const DOT_R: usize = 3;
+/// Radius of a place still to fill.
+const SLOT_R: usize = 1;
+/// From one place's centre to the next, at scale 1.
+const DOT_STEP: usize = 10;
+
+/// The box a row of `max` places occupies at `scale`: (width, height).
+///
+/// Sized for the most places the field holds, not for how many are filled, so the caller
+/// places the row once and the dots fill it from the left: nothing already drawn moves
+/// when a digit goes in.
+pub const fn dot_row_size(max: usize, scale: usize) -> (usize, usize) {
+    let d = 2 * DOT_R + 1;
+    let w = if max == 0 {
+        0
+    } else {
+        (max - 1) * DOT_STEP + d
+    };
+    (w * scale, d * scale)
+}
+
+/// A row of `max` places from `(x, y)`, the top-left of its [`dot_row_size`] box: a filled
+/// dot in `ink` for each of the first `typed`, and a small one in `slot`, where given, for
+/// each still to come.
+///
+/// One dot per digit, the same as a `*` gave away -- how many, and nothing about which.
+/// The small dots say how many the row holds before anything is typed.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_dot_row<C: crate::canvas::Canvas + ?Sized>(
+    fb: &mut C,
+    typed: usize,
+    max: usize,
+    x: usize,
+    y: usize,
+    scale: usize,
+    ink: crate::canvas::Level,
+    slot: Option<crate::canvas::Level>,
+) {
+    let scale = scale.max(1);
+    let cy = y + DOT_R * scale;
+    for i in 0..max {
+        let cx = x + (i * DOT_STEP + DOT_R) * scale;
+        if i < typed {
+            disc(fb, cx, cy, DOT_R * scale, ink);
+        } else if let Some(slot) = slot {
+            disc(fb, cx, cy, SLOT_R * scale, slot);
+        }
+    }
+}
+
+/// A filled circle of radius `r` centred on `(cx, cy)`.
+pub fn disc<C: crate::canvas::Canvas + ?Sized>(
+    c: &mut C,
+    cx: usize,
+    cy: usize,
+    r: usize,
+    ink: crate::canvas::Level,
+) {
+    let r = r as isize;
+    // A half-pixel's grace on the edge, so small circles come out round, not diamond.
+    let limit = r * r + r;
+    for dy in -r..=r {
+        let mut half = 0;
+        while (half + 1) * (half + 1) + dy * dy <= limit {
+            half += 1;
+        }
+        let y = cy as isize + dy;
+        let x = cx as isize - half;
+        if y >= 0 && x >= 0 {
+            c.fill_rect(x as usize, y as usize, (2 * half + 1) as usize, 1, ink);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +691,55 @@ mod tests {
         let b = inked(&before);
         let a = inked(&after);
         assert!(b.iter().all(|p| a.contains(p)), "an earlier print moved");
+        assert!(a.len() > b.len());
+    }
+    #[test]
+    fn the_longest_pin_part_fits_both_panels() {
+        // Six digits is the most a PIN part can have; its row must fit the mono panel at
+        // 1x and the Q1 at 3x.
+        let (w, h) = dot_row_size(6, 1);
+        assert!(w <= 128 && h <= 22, "mono: {w}x{h}");
+        let (w, h) = dot_row_size(6, 3);
+        assert!(w <= 320 && h <= 82, "q1: {w}x{h}");
+    }
+
+    #[test]
+    fn typed_places_are_dots_and_the_rest_are_smaller() {
+        let mut c = Mono128x64::new();
+        draw_dot_row(&mut c, 2, 6, 10, 20, 1, INK, Some(INK));
+        let lit = inked(&c);
+        let in_place = |i: usize| {
+            let x0 = 10 + i * DOT_STEP;
+            lit.iter()
+                .filter(|&&(x, _)| (x0..x0 + 2 * DOT_R + 1).contains(&x))
+                .count()
+        };
+        let (dot, slot) = (in_place(0), in_place(5));
+        assert_eq!(in_place(1), dot, "two typed dots alike");
+        assert!(slot > 0, "an empty place shows");
+        assert!(
+            dot >= 4 * slot,
+            "a typed dot ({dot}) stands out from a slot ({slot})"
+        );
+        // Nothing outside the row's box.
+        let (w, h) = dot_row_size(6, 1);
+        assert!(
+            lit.iter()
+                .all(|&(x, y)| (10..10 + w).contains(&x) && (20..20 + h).contains(&y))
+        );
+    }
+
+    #[test]
+    fn each_digit_adds_one_dot_and_nothing_moves() {
+        // The row is anchored once, so typing fills the next place and leaves the earlier
+        // ones exactly where they were.
+        let mut before = Gray320x240::new();
+        draw_dot_row(&mut before, 3, 6, 40, 90, 3, INK, None);
+        let mut after = Gray320x240::new();
+        draw_dot_row(&mut after, 4, 6, 40, 90, 3, INK, None);
+        let b = inked(&before);
+        let a = inked(&after);
+        assert!(b.iter().all(|p| a.contains(p)), "an earlier dot moved");
         assert!(a.len() > b.len());
     }
 }

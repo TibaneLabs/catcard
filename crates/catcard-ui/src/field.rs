@@ -25,7 +25,7 @@ use crate::widgets::Layout;
 
 /// Black, in both palettes a field is drawn through: index 1 of the art palette and the
 /// bottom of the grey ramp. What sits on a white card.
-const MARK: Level = 1;
+pub(crate) const MARK: Level = 1;
 
 /// Air above and below a row's content, for a board whose body face is this tall.
 ///

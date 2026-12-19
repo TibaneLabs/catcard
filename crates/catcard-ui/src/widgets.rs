@@ -108,6 +108,31 @@ impl Layout<'_> {
     }
 }
 
+/// Draw a Q1 page title and return the first row below its separator.
+pub fn header<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, title: &str) -> usize {
+    let w = c.width();
+    let lh = l.title.line_height();
+    draw_text(c, l.title, centred(l.title, title, w), 0, title);
+    c.fill_rect(
+        l.margin,
+        lh + 3,
+        w.saturating_sub(2 * l.margin),
+        1,
+        crate::theme::RULE,
+    );
+    lh + l.gap + 8 + l.margin
+}
+
+/// Between a caption and what it names: close enough to belong to it.
+pub const CAPTION_GAP: usize = 4;
+
+/// `text` centred on `y` in the body face and the secondary ink: a hint about what to do.
+pub fn hint<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, y: usize, text: &str) -> usize {
+    let x = centred(l.body, text, c.width());
+    crate::text::draw_text_in(c, l.body, x, y, text, crate::theme::SECONDARY);
+    y + l.body.line_height() + l.gap
+}
+
 /// A titled, scrolling list with a `>` at the cursor, and `^` / `v` when there is more
 /// above or below. `note` goes under the title in the body face; pass `""` for none.
 ///

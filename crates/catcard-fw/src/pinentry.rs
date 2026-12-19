@@ -206,6 +206,7 @@ fn num(buf: &mut [u8; 3], mut v: u32) -> &str {
 ///
 /// Hidden at full count deliberately: a permanent attempt counter reads as a threat on
 /// a device that is working normally. It appears the moment one is spent.
+#[cfg(feature = "board-q1")]
 fn tries_left<C: Canvas + ?Sized>(c: &mut C, left: u32) {
     if left >= MAX_ATTEMPTS {
         return;
@@ -220,7 +221,7 @@ fn tries_left<C: Canvas + ?Sized>(c: &mut C, left: u32) {
     }
 }
 
-/// The PIN prompt on the Q1: one field in two halves, the words appearing in the first.
+/// The PIN prompt on the Q1: the prefix, then the words and the suffix on one page.
 ///
 /// # Why one screen instead of three
 ///
@@ -229,17 +230,13 @@ fn tries_left<C: Canvas + ?Sized>(c: &mut C, left: u32) {
 /// one PIN, and the words -- the thing the owner is meant to *check* -- were on a screen
 /// that had gone by the time the half that matters was typed.
 ///
-/// Here the top half holds the prefix, and the moment it is accepted the words take its
-/// place with the caret in the bottom half. One press, and the words stay in front of
-/// the owner for as long as they are typing the half that would be given away if the
-/// device were not theirs.
+/// Here the prefix and the suffix are two cards side by side, and the moment the prefix
+/// is sent the words appear under them while the suffix is typed. One press, and the
+/// words stay in front of the owner for as long as they are typing the half that would
+/// be given away if the device were not theirs. The prefix card keeps its prints, greyed:
+/// sent, not checked -- any prefix gets words, and only the whole PIN is checked.
 ///
-/// # It is the same card every other typing screen draws
-///
-/// Two rows of [`catcard_ui::field`], sharing an edge: marks for the digits, text for
-/// the words. This screen used to lay out its own boxes, its own prints and its own
-/// caret, and then the passphrase and the BIP-85 index each invented something else. The
-/// geometry lives in the widget now, and what is left here is which rows there are.
+/// The page itself is [`catcard_ui::pinpage`], which the screen renderer draws too.
 ///
 /// `caret` is the blink, which belongs to the loop that polls the keypad -- see
 /// [`unlock`].
@@ -253,87 +250,21 @@ fn screen_pin(
     caret: bool,
     busy: bool,
     left: u32,
-    layout: &KeyLayout,
+    legend: Option<KeyLayout>,
 ) {
-    use catcard_ui::canvas::Canvas as _;
-    use catcard_ui::field::{self, Field};
-
-    /// What the row just accepted says while the secure element is working on it.
-    const CHECKING: &[&str] = &["Checking", "please wait"];
-
-    /// Stand-ins for the digits: the widget draws one print per character and never
-    /// looks at them, so the marks row is handed a count and not a PIN.
-    const DOTS: &str = "......";
-
-    let body = display::LAYOUT.body;
-    let filled = words.is_some();
-
-    // Both rows are six-print rows the whole time. Once the prefix is accepted the top
-    // one shows the two words, one per line, as its placeholder -- keeping its size, so
-    // the card does not jump at the moment the owner is meant to be reading it.
-    let said: [&str; 2] = words.unwrap_or(["", ""]);
-    let top = Field::marks(&DOTS[..prefix.min(MAX_PART_LEN)], MAX_PART_LEN).live(!filled);
-    let top = match (filled, busy) {
-        (true, _) => top.placeholder(&said),
-        // The prefix was just accepted and its words are being fetched: this row says
-        // so, in place, rather than the whole screen going away for a second.
-        (false, true) => top.placeholder(CHECKING).live(false),
-        (false, false) => top,
+    let page = catcard_ui::pinpage::PinPage {
+        typed: if words.is_some() { suffix } else { prefix },
+        first: prefix,
+        max: MAX_PART_LEN,
+        min: MIN_PART_LEN,
+        words,
+        busy,
+        caret,
+        tries: (left < MAX_ATTEMPTS).then_some((left, MAX_ATTEMPTS)),
+        legend,
     };
-    let bottom = Field::marks(&DOTS[..suffix.min(MAX_PART_LEN)], MAX_PART_LEN).live(filled);
-    let fields = [top, bottom];
-
-    display::draw_field_page(panel, |c| {
-        c.clear();
-        let below = field::stack(
-            c,
-            &display::LAYOUT,
-            display::FIELD_TOP,
-            &fields,
-            display::FIELD_SKIN,
-            caret,
-        );
-
-        // What the two halves are, and what the keys do, in the space around them.
-        let head = if filled {
-            "these words must be yours"
-        } else {
-            "PIN prefix"
-        };
-        let hx = centred(body, head, c.width());
-        draw_text(
-            c,
-            body,
-            hx,
-            display::FIELD_TOP.saturating_sub(body.line_height() + 6),
-            head,
-        );
-
-        let typed = if filled { suffix } else { prefix };
-        let foot = if busy {
-            ""
-        } else if typed < MIN_PART_LEN {
-            "2 to 6 digits"
-        } else if filled {
-            "accept to log in"
-        } else {
-            "accept for the words"
-        };
-        let fx = centred(body, foot, c.width());
-        draw_text(c, body, fx, below + 6, foot);
-        if !busy && !layout.is_plain() {
-            // Under the hint, in the same face: the number row's labels, and what each
-            // key types this time.
-            let (mut keys, mut types) = ([0u8; 19], [0u8; 19]);
-            let n = layout.legend(true, &mut keys, &mut types);
-            let keys = core::str::from_utf8(&keys[..n]).unwrap_or("");
-            let types = core::str::from_utf8(&types[..n]).unwrap_or("");
-            let lx = centred(body, keys, c.width());
-            let ly = below + 6 + body.line_height() + 8;
-            draw_text(c, body, lx, ly, keys);
-            draw_text(c, body, lx, ly + body.line_height() + 2, types);
-        }
-        tries_left(c, left);
+    display::draw_with(panel, &catcard_ui::theme::PAGE, |c| {
+        catcard_ui::pinpage::draw(c, &display::LAYOUT, &page);
     });
 }
 
@@ -364,7 +295,7 @@ fn checking(panel: &mut display::Panel, login: &Login, prefix: usize) {
         false,
         true,
         login.attempts_left(),
-        &KeyLayout::PLAIN,
+        None,
     );
     // Our own bar, fed to the panel by DMA while the bootloader holds the CPU -- safe for
     // exactly these two calls, which leave SPI1, the LCD and DMA alone
@@ -410,49 +341,52 @@ fn key_layout(drbg: &mut HmacDrbg, scramble: bool) -> KeyLayout {
     })
 }
 
-/// The scrambled row's legend at design row `y`: the keys' own labels, and under each the
-/// digit it types this time. Nothing when the row is plain.
-fn legend<C: Canvas + ?Sized>(c: &mut C, y: usize, layout: &KeyLayout) {
-    if layout.is_plain() {
-        return;
-    }
-    let f = display::LAYOUT.body;
-    let (mut keys, mut types) = ([0u8; 19], [0u8; 19]);
-    let wide = 19 * f.advance(b'0') <= c.width();
-    let n = layout.legend(wide, &mut keys, &mut types);
-    let keys = core::str::from_utf8(&keys[..n]).unwrap_or("");
-    let types = core::str::from_utf8(&types[..n]).unwrap_or("");
-    let x = centred(f, keys, c.width());
-    let y = at(c, y);
-    draw_text(c, f, x, y, keys);
-    draw_text(c, f, x, y + f.line_height() + 1, types);
-}
-
 fn screen_field(
     panel: &mut display::Panel,
     heading: &str,
     buf: &PinBuffer<MAX_PART_LEN>,
     left: u32,
-    layout: &KeyLayout,
+    layout: Option<&KeyLayout>,
 ) {
+    #[cfg(not(feature = "board-q1"))]
     display::draw(panel, |c| {
+        catcard_ui::pinpage::mk::pin(
+            c,
+            heading,
+            buf.len(),
+            MIN_PART_LEN..=MAX_PART_LEN,
+            (left < MAX_ATTEMPTS).then_some(left),
+            layout,
+        )
+    });
+    #[cfg(feature = "board-q1")]
+    display::draw_with(panel, &catcard_ui::theme::LIST, |c| {
         c.clear();
         title(c, 2, heading);
-        // A paw print per digit instead of a `*`. The trail is placed for the longest part
-        // a PIN can have and filled from its left, so each digit adds a print ahead of the
-        // last and nothing already drawn moves: a cat walking in, not a row that re-centres
-        // itself on every key. One print per digit, so it gives away exactly what the stars
-        // did -- how many -- and nothing about which.
-        use catcard_ui::icons::{draw_paw_trail, paw_trail_size};
+        // A dot per digit instead of a `*`, and a small dot for each place still to fill.
+        // The row is placed for the longest part a PIN can have and filled from its left,
+        // so each digit fills the next place and nothing already drawn moves -- not a
+        // row that re-centres itself on every key. One dot per digit, so it gives away
+        // exactly what the stars did -- how many -- and nothing about which.
+        use catcard_ui::icons::{dot_row_size, draw_dot_row};
         let scale = (c.height() / DESIGN_ROWS).max(1);
-        let (trail_w, _) = paw_trail_size(MAX_PART_LEN, scale);
-        let x = c.width().saturating_sub(trail_w) / 2;
-        // A scrambled row needs its legend under the prints, so everything below moves
-        // down a little to make room.
-        let scrambled = !layout.is_plain();
-        let (trail_y, hint_y) = if scrambled { (18, 50) } else { (22, 46) };
-        draw_paw_trail(c, buf.len(), x, at(c, trail_y), scale);
-        legend(c, 36, layout);
+        let (row_w, row_h) = dot_row_size(MAX_PART_LEN, scale);
+        let x = c.width().saturating_sub(row_w) / 2;
+        // A scrambled row needs its legend under the dots, so everything below moves
+        // down a little to make room. The rows are where the middle of the old, taller
+        // trail was.
+        let scrambled = layout.is_some();
+        let (mid_y, hint_y) = if scrambled { (26, 50) } else { (30, 46) };
+        let y = at(c, mid_y).saturating_sub(row_h / 2);
+        let ink = catcard_ui::canvas::INK;
+        draw_dot_row(c, buf.len(), MAX_PART_LEN, x, y, scale, ink, Some(ink));
+        let hint_y = if let Some(layout) = layout {
+            // The settings test uses the same mapping display as unlock.
+            catcard_ui::pinpage::key_bar(c, &display::LAYOUT, layout);
+            38
+        } else {
+            hint_y
+        };
         if buf.len() < MIN_PART_LEN {
             small(c, hint_y, "2 to 6 digits");
         } else {
@@ -468,6 +402,7 @@ fn screen_field(
 /// Writing "y" and "x" asked the reader to translate our wiring names into what is under
 /// their thumb, which is one more thing to get wrong on a device where the key map is the
 /// thing in doubt. Naming a mark the board does not carry would be the same mistake.
+#[cfg(feature = "board-q1")]
 fn two_key_hint<C: Canvas + ?Sized>(c: &mut C, y: usize, yes: &str, no: &str) {
     use catcard_ui::icons;
     let f = display::LAYOUT.body;
@@ -475,9 +410,13 @@ fn two_key_hint<C: Canvas + ?Sized>(c: &mut C, y: usize, yes: &str, no: &str) {
     icons::draw_answer_row(c, f, y, (display::CONFIRM, yes), (display::CANCEL, no));
 }
 
-fn screen_words(panel: &mut display::Panel, w: [&str; 2]) {
+fn screen_words(panel: &mut display::Panel, w: [&str; 2], new: bool) {
+    #[cfg(not(feature = "board-q1"))]
+    display::draw(panel, |c| catcard_ui::pinpage::mk::words(c, w, new));
+    #[cfg(feature = "board-q1")]
     display::draw(panel, |c| {
         c.clear();
+        let _ = new;
         small(c, 1, "these two words must be");
         small(c, 8, "the ones you know");
         title(c, 18, w[0]);
@@ -552,16 +491,13 @@ fn screen_message(panel: &mut display::Panel, head: &str, a: &str, b: &str) {
 }
 
 /// "Wrong PIN", with the tries left and how long the submitted PIN was.
-fn screen_wrong(panel: &mut display::Panel, left: &str, sent: &str) {
-    display::draw(panel, |c| {
-        c.clear();
-        title(c, 6, "Wrong PIN");
-        let f = display::LAYOUT.body;
-        let (mut x, y) = (8, at(c, 30));
-        for part in [left, " tries left, sent ", sent] {
-            x = draw_text(c, f, x, y, part);
-        }
+fn screen_wrong(panel: &mut display::Panel, left: u32, sent: u32) {
+    #[cfg(feature = "board-q1")]
+    display::draw_with(panel, &catcard_ui::theme::LIST, |c| {
+        catcard_ui::pinpage::wrong(c, &display::LAYOUT, left, sent)
     });
+    #[cfg(not(feature = "board-q1"))]
+    display::draw(panel, |c| catcard_ui::pinpage::mk::wrong(c, left, sent));
 }
 
 /// Choose the first PIN on a blank device.
@@ -590,7 +526,7 @@ fn setup_first_pin(
     // blank, and walking the login state machine here would take it out of that state.
     let _busy = working(panel, "Checking");
     if let Some(w) = login.words_for(g, prefix.as_bytes()) {
-        screen_words(panel, anti_phishing_words(w));
+        screen_words(panel, anti_phishing_words(w), true);
         if !wait_for_confirm(matrix, drbg) {
             return false;
         }
@@ -712,7 +648,8 @@ fn collect(
     let mut events = [Event::Pressed(Key::Cancel); KEYS];
     let mut keys: heapless::Vec<Key, { KEYS + 1 }> = heapless::Vec::new();
     let layout = key_layout(drbg, scramble);
-    screen_field(panel, heading, &field, MAX_ATTEMPTS, &layout);
+    let legend = scramble.then_some(&layout);
+    screen_field(panel, heading, &field, MAX_ATTEMPTS, legend);
 
     loop {
         crate::usbtask::pump();
@@ -741,7 +678,7 @@ fn collect(
             }
         }
         if changed {
-            screen_field(panel, heading, &field, MAX_ATTEMPTS, &layout);
+            screen_field(panel, heading, &field, MAX_ATTEMPTS, legend);
         }
         catcard_hal::dwt::delay_cycles(SCAN_CYCLES);
     }
@@ -832,7 +769,7 @@ pub(crate) fn change_pin(
     };
     let _busy = working(panel, "Checking");
     if let Some(w) = login.words_for(&g, old_prefix.as_bytes()) {
-        screen_words(panel, anti_phishing_words(w));
+        screen_words(panel, anti_phishing_words(w), false);
         if !wait_for_confirm(matrix, drbg) {
             return ChangePin::Cancelled;
         }
@@ -847,7 +784,7 @@ pub(crate) fn change_pin(
     };
     let _busy = working(panel, "Checking");
     if let Some(w) = login.words_for(&g, new_prefix.as_bytes()) {
-        screen_words(panel, anti_phishing_words(w));
+        screen_words(panel, anti_phishing_words(w), true);
         if !wait_for_confirm(matrix, drbg) {
             return ChangePin::Cancelled;
         }
@@ -928,7 +865,7 @@ pub(crate) fn factory_reset(
     };
     let _busy = working(panel, "Checking");
     if let Some(w) = login.words_for(&g, old_prefix.as_bytes()) {
-        screen_words(panel, anti_phishing_words(w));
+        screen_words(panel, anti_phishing_words(w), false);
         if !wait_for_confirm(matrix, drbg) {
             return FactoryReset::Cancelled;
         }
@@ -1063,7 +1000,7 @@ pub fn unlock(
                     caret,
                     false,
                     login.attempts_left(),
-                    &layout,
+                    prefs.scramble.then_some(layout),
                 ),
                 // Not normally drawn: the accept key that submits the prefix also
                 // passes this step, because the screen it would show is the screen
@@ -1071,44 +1008,48 @@ pub fn unlock(
                 #[cfg(feature = "board-q1")]
                 Step::ConfirmWords(w) => screen_pin(
                     panel,
-                    0,
+                    login.prefix_len(),
                     Some(anti_phishing_words(w)),
                     0,
                     caret,
                     false,
                     login.attempts_left(),
-                    &KeyLayout::PLAIN,
+                    None,
                 ),
                 #[cfg(feature = "board-q1")]
                 Step::Suffix => screen_pin(
                     panel,
-                    0,
+                    login.prefix_len(),
                     login.words().map(anti_phishing_words),
                     field.len(),
                     caret,
                     false,
                     login.attempts_left(),
-                    &layout,
+                    prefs.scramble.then_some(layout),
                 ),
                 #[cfg(not(feature = "board-q1"))]
-                Step::Prefix => {
-                    screen_field(panel, "PIN prefix", &field, login.attempts_left(), &layout)
-                }
+                Step::Prefix => screen_field(
+                    panel,
+                    "PIN prefix",
+                    &field,
+                    login.attempts_left(),
+                    prefs.scramble.then_some(&layout),
+                ),
                 #[cfg(not(feature = "board-q1"))]
-                Step::ConfirmWords(w) => screen_words(panel, anti_phishing_words(w)),
+                Step::ConfirmWords(w) => screen_words(panel, anti_phishing_words(w), false),
                 #[cfg(not(feature = "board-q1"))]
-                Step::Suffix => {
-                    screen_field(panel, "PIN suffix", &field, login.attempts_left(), &layout)
-                }
+                Step::Suffix => screen_field(
+                    panel,
+                    "PIN suffix",
+                    &field,
+                    login.attempts_left(),
+                    prefs.scramble.then_some(&layout),
+                ),
                 Step::Wrong { attempts_left, .. } => {
-                    let mut n = [0u8; 3];
-                    let mut m = [0u8; 3];
                     // The length of what was submitted, never the digits. Distinguishes
                     // "the wrong digits went in" from "nothing went in", which look the
                     // same from a wrong-PIN answer.
-                    let left = num(&mut n, attempts_left);
-                    let sent = num(&mut m, login.last_pin_len() as u32);
-                    screen_wrong(panel, left, sent);
+                    screen_wrong(panel, attempts_left, login.last_pin_len() as u32);
                 }
                 Step::Blank => screen_blank(panel),
                 Step::In { .. } => screen_message(panel, "Unlocked", "", ""),
@@ -1251,7 +1192,8 @@ pub fn unlock(
                         #[cfg(feature = "board-q1")]
                         checking(panel, &login, field.len());
                         #[cfg(not(feature = "board-q1"))]
-                        let _busy = working(panel, "Checking");
+                        // Not "checking": nothing is checked until the whole PIN is in.
+                        let _busy = working(panel, "Getting words");
                         let _ = login.prefix_entered(&g, field.as_bytes());
                         log_state(&login, "prefix");
                         field.clear();
@@ -1418,7 +1360,7 @@ pub(crate) fn test_login(
     let Step::ConfirmWords(w) = test.step() else {
         return TestLogin::Failed;
     };
-    screen_words(panel, anti_phishing_words(w));
+    screen_words(panel, anti_phishing_words(w), false);
     if !wait_for_confirm(matrix, drbg) {
         return TestLogin::Cancelled;
     }
@@ -1464,7 +1406,7 @@ pub(crate) fn collect_trick_pin(
     let prefix = collect(panel, matrix, drbg, "Trick PIN prefix", false)?;
     let _busy = working(panel, "Checking");
     if let Some(w) = login.words_for(&g, prefix.as_bytes()) {
-        screen_words(panel, anti_phishing_words(w));
+        screen_words(panel, anti_phishing_words(w), true);
         if !wait_for_confirm(matrix, drbg) {
             return None;
         }
