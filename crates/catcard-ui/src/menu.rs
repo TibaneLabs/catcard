@@ -66,9 +66,48 @@ impl Default for Scroll {
     }
 }
 
+/// Keep the menu id and its action while leaving room for the value.
+pub fn mk_setting<'a>(item: &'a str, id: u32, value: &'a str) -> crate::scroll::Line<'a> {
+    let value = value.strip_prefix("Logout ").unwrap_or(value);
+    let label = match item {
+        "Idle timeout" => "Auto logout",
+        "Display units" => "Units",
+        "Max network fee" => "Max fee",
+        "SLIP-132 export" => "SLIP-132",
+        "NFC Push Tx" => "NFC Tx",
+        "Menu wrapping" => "Menu wrap",
+        _ => item,
+    };
+    let line = crate::scroll::Line::item(label, id).aside(value);
+    if label.len() + value.len() > 14 {
+        line.small()
+    } else {
+        line
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn oled_settings_keep_wide_values_on_the_selectable_row() {
+        for (item, value) in [
+            ("Idle timeout", "Logout 1440m"),
+            ("Display units", "mBTC"),
+            ("Max network fee", "No limit"),
+            ("SLIP-132 export", "Off"),
+            ("NFC Push Tx", "coldcard"),
+            ("Menu wrapping", "Off"),
+        ] {
+            let lines = crate::scroll::wrap(&[mk_setting(item, 42, value)], 128, &crate::mk::FONTS);
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].menu_item, Some(42));
+            assert_eq!(
+                lines[0].aside,
+                Some(value.strip_prefix("Logout ").unwrap_or(value))
+            );
+        }
+    }
 
     /// Walking to the end must reach the last item, whatever the window size.
     ///

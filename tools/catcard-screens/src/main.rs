@@ -12,7 +12,7 @@ use catcard_ui::{
     helpstrip::{self, Strip},
     q1::{self, BAR_H, CANCEL, CONFIRM, FONTS},
     scroll::{self, Line, ScrollView, Size},
-    st7789::{GREYS, HEIGHT, SLATE, WIDTH},
+    st7789::{GREYS, HEIGHT, WIDTH},
     statusbar::{self, Charge, Power, Status},
     text::{centred, draw_text},
     widgets::{self, Layout},
@@ -36,12 +36,17 @@ const SCREENS: &[Preview] = &[
     },
     Preview {
         name: "home",
-        palette: art::PALETTE,
-        paint: home,
+        palette: catcard_ui::theme::PAGE,
+        paint: |c| home(c, false),
+    },
+    Preview {
+        name: "home-help-focus",
+        palette: catcard_ui::theme::PAGE,
+        paint: |c| home(c, true),
     },
     Preview {
         name: "settings",
-        palette: SLATE,
+        palette: catcard_ui::theme::LIST,
         paint: settings,
     },
     Preview {
@@ -101,7 +106,7 @@ fn login(c: &mut Surface<'_>) {
     }
 }
 
-fn home(c: &mut Surface<'_>) {
+fn home(c: &mut Surface<'_>, focused: bool) {
     let cells = [
         ("Sign", &art::SIGN),
         ("Addresses", &art::ADDRESS_LIST),
@@ -118,11 +123,17 @@ fn home(c: &mut Surface<'_>) {
         c,
         FONTS.small,
         Strip {
-            focused: false,
-            ink: 4,
+            focused,
+            ink: q1::STRIP_INK,
         },
         |body| {
-            grid::render(body, FONTS.body, FONTS.small, &cells, 0);
+            grid::render(
+                body,
+                FONTS.body,
+                FONTS.small,
+                &cells,
+                if focused { cells.len() } else { 0 },
+            );
         },
     );
 }
@@ -144,27 +155,23 @@ fn settings(c: &mut Surface<'_>) {
         ("Max network fee", "10%"),
         ("SLIP-132 export", "Off"),
         ("Hardware On/Off", ""),
-        ("NFC Push Tx", ""),
+        ("NFC Push Tx", "Off"),
         ("Menu wrapping", "On"),
         ("LCD brightness", "80%"),
         ("Secure notes", "On"),
         ("Danger zone", ""),
         ("About", ""),
         ("Debug", ""),
-    ]
-    .map(|(name, value)| {
-        if value.is_empty() {
-            name.to_owned()
-        } else {
-            columns(name, value, Size::Body)
-        }
-    });
+    ];
     let mut lines = vec![Line::title("Settings")];
-    lines.extend(
-        rows.iter()
-            .enumerate()
-            .map(|(i, row)| Line::item(row, i as u32).wrapped()),
-    );
+    for (i, (name, value)) in rows.into_iter().enumerate() {
+        let row = Line::item(name, i as u32).wrapped();
+        lines.push(if value.is_empty() {
+            row
+        } else {
+            row.aside(value)
+        });
+    }
     helpstrip::frame(
         c,
         FONTS.small,

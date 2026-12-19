@@ -84,26 +84,8 @@ pub const GREYS: [u16; 16] = {
     p
 };
 
-/// The device's own ramp: the artwork's background up to white.
-///
-/// This is what an ordinary screen paints in. Index 0 is `#303030` -- the same grey the
-/// icons are drawn on, exactly, so a list and the icon grid are the same surface rather
-/// than two screens that happen to be next to each other. Index 15 is white, which is
-/// what text and a selected row's bar are drawn in.
-///
-/// Neutral all the way up, with no hue in it: the marks in a list carry the colour, and
-/// a ramp with a tint of its own would put a cast on every logo's anti-aliased edge,
-/// which is blended against these levels.
-///
-/// **This replaces the amber.** The bootloader hands over in amber and the stock
-/// firmware stays there, so painting in it was a parity claim: the device did not change
-/// colour between the loader and the firmware. That was worth keeping while the UI was
-/// text on a ramp. It is not worth keeping now that the screens carry pictures drawn on
-/// `#303030` -- amber behind them made every icon look pasted onto the wrong page.
-///
-/// So nothing in this firmware paints in [`AMBER`] any more. The constant stays because
-/// it is the reference's own sixteen values, which is a fact about the hardware worth
-/// keeping written down whether or not a screen uses it.
+/// Neutral ramp based on the original menu artwork. The Q1 theme replaces
+/// index zero and the text roles at compile time. See [`crate::theme::LIST`].
 pub const SLATE: [u16; 16] = {
     let mut p = [0u16; 16];
     let mut i = 0;

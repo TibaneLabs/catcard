@@ -214,8 +214,8 @@ display timing, key handling and camera readability on a Q1.
 
 The mono boards keep stock's shape: a `Help` row on the main menu (blank or not), Settings
 (blank or not) and Utils. The Q1 has none of those rows. Help there is a **strip** along
-the foot of the screen -- `? Help` in the small face (7×14), dim, centred, one line of 16
-rows under the grid or list, which lays itself out in the 208 rows above it. It is not a
+the foot of the screen -- `? Help` in the small face (7×14), dim, centred, one line with a rule in 18
+rows under the grid or list, which lays itself out in the 206 rows above it. It is not a
 row: the arrows, digits and ENTER do what they did before, and the cursor never lands on
 it. On the icon grid it holds still while the pages slide, with the page dots.
 

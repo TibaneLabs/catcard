@@ -2422,15 +2422,13 @@ impl MenuScreen {
             return draw_grid(panel, items, self.cursor, self.off, self.strip());
         }
         let (title, note) = menu_head(screen, no_seed);
-        #[cfg(feature = "board-q1")]
-        let mut values = [const { heapless::String::<32>::new() }; 7];
+        let mut values = [const { heapless::String::<16>::new() }; 8];
         let view = build_menu_view(
             title,
             note.as_str(),
             items,
             self.off,
             self.cursor,
-            #[cfg(feature = "board-q1")]
             (screen == Screen::Settings).then_some(&mut values),
         );
         // Through the marks path, like every other screen that renders a document: a
@@ -2483,15 +2481,13 @@ impl MenuScreen {
             return;
         }
         let (title, note) = menu_head(screen, blank);
-        #[cfg(feature = "board-q1")]
-        let mut values = [const { heapless::String::<32>::new() }; 7];
+        let mut values = [const { heapless::String::<16>::new() }; 8];
         let mut view = build_menu_view(
             title,
             note.as_str(),
             items,
             self.off,
             self.cursor,
-            #[cfg(feature = "board-q1")]
             (screen == Screen::Settings).then_some(&mut values),
         );
         let old = view.off();
@@ -2638,6 +2634,7 @@ fn grid_frame<C: catcard_ui::canvas::Canvas + ?Sized>(
     items: &[&str],
     cursor: usize,
     off: usize,
+    focused: bool,
 ) {
     use catcard_ui::grid::{CELLS, Cell, ROWS};
     let (col, row) = catcard_ui::grid::place(cursor);
@@ -2657,7 +2654,7 @@ fn grid_frame<C: catcard_ui::canvas::Canvas + ?Sized>(
         display::LAYOUT.title,
         display::LAYOUT.body,
         &cells,
-        within,
+        if focused { within } else { CELLS },
         off,
         items.len(),
         |c, art, x, y| {
@@ -2685,17 +2682,17 @@ fn draw_grid(
     // place goes out through that origin rather than putting it back.
     display::draw_scrolled(
         panel,
-        &catcard_ui::art::menuicons::PALETTE,
+        &catcard_ui::theme::PAGE,
         catcard_ui::grid::EDGE,
         |c| grid_strip_frame(c, items, cursor, off, strip),
     );
 }
 
-/// The label ink of the help strip under a grid. The grid draws through the art's
-/// palette, which has no ramp to take a grey from; entry 4 is its slate blue-grey, the
-/// quietest thing in it that still reads on the background.
+/// The label ink of the help strip under a grid: the secondary ink, which the grid's
+/// palette ([`PAGE`](catcard_ui::theme::PAGE)) carries beside the art's colours, so the
+/// strip is the same grey here as under a list.
 #[cfg(feature = "board-q1")]
-const GRID_STRIP_INK: catcard_ui::canvas::Level = 4;
+const GRID_STRIP_INK: catcard_ui::canvas::Level = catcard_ui::theme::SECONDARY;
 
 /// A grid page with the help strip under it.
 #[cfg(feature = "board-q1")]
@@ -2707,7 +2704,7 @@ fn grid_strip_frame(
     strip: display::Strip,
 ) {
     display::strip_frame(c, strip, GRID_STRIP_INK, |band| {
-        grid_frame(band, items, cursor, off)
+        grid_frame(band, items, cursor, off, strip != display::Strip::Focused)
     });
 }
 
@@ -2741,7 +2738,7 @@ fn slide_grid(
     // and the help are repainted where they are.
     display::slide_frame_by(
         panel,
-        &catcard_ui::art::menuicons::PALETTE,
+        &catcard_ui::theme::PAGE,
         right,
         dist,
         catcard_ui::grid::EDGE,
@@ -3106,9 +3103,8 @@ fn menu_head(screen: Screen, blank: bool) -> (&'static str, Line) {
     (title, note)
 }
 
-/// Short current values for the Q1 Settings list. The idle value names logout
+/// Short current values for the Settings list. The idle value names logout
 /// explicitly because the same menu entry also opens the battery power-off timer.
-#[cfg(feature = "board-q1")]
 fn setting_value(name: &str, prefs: &crate::prefs::Prefs) -> Option<heapless::String<16>> {
     use catcard_settings::prefs::FeeCap;
     let mut value = heapless::String::new();
@@ -3124,6 +3120,19 @@ fn setting_value(name: &str, prefs: &crate::prefs::Prefs) -> Option<heapless::St
             FeeCap::None => write!(value, "No limit"),
         },
         "SLIP-132 export" => write!(value, "{}", on_off(prefs.slip132)),
+        "NFC Push Tx" => {
+            use catcard_settings::prefs::PushTx;
+            write!(
+                value,
+                "{}",
+                match prefs.pushtx {
+                    PushTx::Disabled => "Off",
+                    PushTx::Coldcard => "coldcard",
+                    PushTx::Mempool => "mempool",
+                    PushTx::Custom(_) => "Custom",
+                }
+            )
+        }
         "Menu wrapping" => write!(value, "{}", on_off(prefs.menu_wrap)),
         "LCD brightness" => write!(value, "{}%", prefs.backlight_percent),
         "Secure notes" => write!(value, "{}", on_off(prefs.notes == Some(true))),
@@ -3142,32 +3151,38 @@ fn build_menu_view<'a>(
     items: &'a [&'a str],
     off: usize,
     cursor: usize,
-    #[cfg(feature = "board-q1")] values: Option<&'a mut [heapless::String<32>]>,
+    values: Option<&'a mut [heapless::String<16>]>,
 ) -> catcard_ui::scroll::ScrollView<'a> {
     use catcard_ui::scroll::{Line as DLine, ScrollView};
 
     let mut lines: heapless::Vec<DLine, 40> = heapless::Vec::new();
     let _ = lines.push(DLine::title(title));
     if !note.is_empty() {
-        let _ = lines.push(DLine::body(note).small().centered());
+        let _ = lines.push(DLine::body(note).small().centered().muted());
     }
     let prefs = crate::prefs::current();
     // Decorate only the displayed text. Keep the original id for navigation,
     // policy checks and dispatch, even when the list is filtered or animated.
-    #[cfg(feature = "board-q1")]
     let mut slots = values.unwrap_or_default().iter_mut();
     for (i, &item) in items.iter().enumerate() {
-        #[cfg(feature = "board-q1")]
-        let item = if slots.len() != 0
+        let line = DLine::item(item, i as u32).wrapped();
+        let line = if slots.len() != 0
             && let Some(value) = setting_value(item, &prefs)
             && let Some(row) = slots.next()
-            && catcard_ui::q1::columns(row, item, &value, catcard_ui::scroll::Size::Body).is_ok()
         {
-            row.as_str()
+            *row = value;
+            #[cfg(feature = "board-q1")]
+            {
+                line.aside(row.as_str())
+            }
+            #[cfg(not(feature = "board-q1"))]
+            {
+                catcard_ui::menu::mk_setting(item, i as u32, row.as_str())
+            }
         } else {
-            item
+            line
         };
-        let _ = lines.push(DLine::item(item, i as u32).wrapped());
+        let _ = lines.push(line);
     }
     // Above the help strip, where there is one: the rows under it are not the list's.
     let mut view = ScrollView::build(
@@ -6729,7 +6744,7 @@ pub(crate) fn toggle_list_from(
             let mut lines: heapless::Vec<DLine<'_>, { TOGGLE_MAX + 3 }> = heapless::Vec::new();
             let _ = lines.push(DLine::title(head));
             if !note.is_empty() {
-                let _ = lines.push(DLine::body(note).small().centered());
+                let _ = lines.push(DLine::body(note).small().centered().muted());
             }
             for (i, row) in rows[..n].iter().enumerate() {
                 let mut line = row.line;
@@ -6741,10 +6756,7 @@ pub(crate) fn toggle_list_from(
                 ScrollView::build(&lines, display::SCREEN_W, display::SCREEN_H, display::FONTS);
             view.set_off(off);
             view.select(cursor as u32);
-            #[cfg(feature = "board-q1")]
-            display::draw_with_marks(ui.panel, &view, |c| catcard_ui::scroll::render(c, &view));
-            #[cfg(not(feature = "board-q1"))]
-            display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
+            display::draw_list(ui.panel, &view, display::Strip::Off);
             off = view.off();
         }
 
@@ -7640,10 +7652,7 @@ fn chain_settings(gate: &Callgate, login: &mut catcard_pin::Login, ui: &mut Ui<'
             view.select(cursor as u32);
             // The same one-pass path every list takes, so a chain's logo reaches the
             // panel inside the frame rather than after it.
-            #[cfg(feature = "board-q1")]
-            display::draw_with_marks(ui.panel, &view, |c| catcard_ui::scroll::render(c, &view));
-            #[cfg(not(feature = "board-q1"))]
-            display::draw(ui.panel, |c| catcard_ui::scroll::render(c, &view));
+            display::draw_list(ui.panel, &view, display::Strip::Off);
             off = view.off();
         }
 
