@@ -43,6 +43,9 @@ pub mod textentry;
 pub mod theme;
 pub mod widgets;
 
+/// Bitcoin transaction review on Q1 and Mk.
+pub mod txreview;
+
 pub use art::Bitmap;
 pub use display::{DisplayBus, Ssd1306};
 pub use font::Font;
