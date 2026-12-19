@@ -198,6 +198,17 @@ pub(super) fn approve(
     menu::confirmed(ui)
 }
 
+/// Only offer a decision once every mandatory line was drawn.
+fn confirm_change(ui: &mut Ui<'_>, prompt: catcard_ui::approval::TssPrompt) -> bool {
+    let mut complete = false;
+    display::draw_field_page(ui.panel, |c| complete = prompt.draw(c).is_ok());
+    if !complete {
+        say(ui, "TSS wallet", "Cannot show warning", "Action cancelled");
+        return false;
+    }
+    menu::confirmed(ui)
+}
+
 /// The fingerprint as the screens write it.
 pub(super) fn hex4(fp: [u8; 4]) -> heapless::String<8> {
     use core::fmt::Write as _;

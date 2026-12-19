@@ -213,23 +213,8 @@ pub(super) fn combine(
     if !s.created {
         return say(ui, HEAD, "a split wallet comes", "back from its words");
     }
-    let mut need: Line = Line::new();
-    let _ = write!(
-        need,
-        "It needs {} shares: this one, and the rest from cards.",
-        s.t
-    );
-    if !approve(
-        ui,
-        "Put the key together?",
-        "Then nobody holding a share is needed: this device alone holds the whole key.",
-        &[
-            need.as_str(),
-            "That ends what a TSS wallet is for, and cannot be undone.",
-        ],
-        "go on",
-        "back",
-    ) {
+    let prompt = catcard_ui::approval::TssPrompt::Restore { needed: s.t };
+    if !super::confirm_change(ui, prompt) {
         return;
     }
     menu::ask(

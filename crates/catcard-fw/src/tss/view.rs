@@ -494,31 +494,13 @@ fn delete(
     kept: &Kept,
 ) -> bool {
     let s = &kept.summary;
-    let mut main: Line = Line::new();
-    let _ = write!(
-        main,
-        "Member {} of {}, wallet {}",
-        s.member,
-        s.n,
-        hex4(s.fingerprint)
-    );
-    let mut rest: Line = Line::new();
-    if s.t < s.n {
-        let _ = write!(rest, "Any {} of the other {} still sign.", s.t, s.n - 1);
-    } else {
-        let _ = rest.push_str("Every share is needed: the wallet can no longer sign.");
-    }
-    if !approve(
-        ui,
-        "Delete this share?",
-        &main,
-        &[
-            "This device can no longer sign for the wallet.",
-            rest.as_str(),
-        ],
-        "delete",
-        "keep",
-    ) {
+    let prompt = catcard_ui::approval::TssPrompt::Delete {
+        fingerprint: s.fingerprint,
+        member: s.member,
+        members: s.n,
+        needed: s.t,
+    };
+    if !super::confirm_change(ui, prompt) {
         return false;
     }
     match store::delete(gate, login, ui, kept.index) {
