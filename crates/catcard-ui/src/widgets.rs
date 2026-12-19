@@ -6,7 +6,7 @@
 //! much air to leave, and derive everything else from the canvas: the same [`menu`] gives six
 //! rows of 4x6 on an mk4 and a dozen rows of 7x14 across a Q1's whole 320x240.
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, Level};
 use crate::face::Face;
 use crate::font::{misc4x6, peep7x14, peep10x20};
 use crate::menu::Scroll;
@@ -305,6 +305,7 @@ pub fn qr<C: Canvas + ?Sized>(
     if modules == 0 || scale == 0 {
         return false;
     }
+    canvas.fill_rect(0, 0, w, h, QR_SURROUND);
     let side = (modules + 2 * quiet) * scale;
     let (x0, y0) = ((w - side) / 2, (h - side) / 2);
     canvas.fill_rect(x0, y0, side, side, INK);
@@ -340,7 +341,14 @@ pub struct QrLayout {
     pub blocks: usize,
     /// Whether the text is in the larger of the two faces offered.
     pub large: bool,
+    /// Left edge of the symbol, quiet zone included.
+    pub qr_x: usize,
+    /// Left edge of the text column.
+    pub text_x: usize,
 }
+
+/// Match the black page background around the white QR quiet zone.
+pub const QR_SURROUND: Level = crate::canvas::PAPER;
 
 /// A QR on the left and its payload on the right, in blocks of four characters.
 ///
@@ -351,10 +359,14 @@ pub struct QrLayout {
 ///
 /// So the text gets the larger face wherever the panel can hold the whole payload in it,
 /// dropping to the small face rather than truncating: a partly shown address is not
-/// something anybody can check. On a roomy panel trade shorter text lines for larger
-/// modules. Break ties in favour of more text blocks per line. On the small OLED keep
-/// the widest text that fits to avoid using extra rows for little gain.
+/// something anybody can check. On Q1, the number of blocks a line is whichever
+/// of four, three or two leaves the symbol the most pixels a module -- the bigger the
+/// modules, the further away a camera reads them -- with more blocks winning a tie, and
+/// one block a line only when nothing wider fits. If that leaves less than one pixel per
+/// module nothing is drawn and the caller is told.
 ///
+/// What width is left over is shared out evenly: before the symbol, between the two, and
+/// after the text, so neither half runs into the panel's edge.
 /// Where a QR and `chars` characters of text would go on a `w` by `h` panel, or `None` if
 /// no arrangement fits. [`qr_with_text`] draws exactly this; it is separate so a caller can
 /// compare arrangements -- a shorter payload, a different error-correction level -- before
@@ -370,40 +382,112 @@ pub fn qr_text_fit(
     if modules == 0 || chars == 0 {
         return None;
     }
-    for (large, face) in [(true, faces.0), (false, faces.1)] {
+    // A gap at each edge and between the columns on Q1. The symbol already
+    // includes its quiet zone. Keep the OLED's original single gap.
+    let air_x = if w <= 128 { gap } else { 3 * gap };
+    let place = |large: bool, face: &dyn Face, blocks: usize| {
         let cw = face.advance(b'0').max(1);
         let row = face.line_height() + gap;
+        let text_w = (blocks * BLOCK + (blocks - 1)) * cw;
+        let rows = chars.div_ceil(blocks * BLOCK);
+        if text_w + air_x >= w || rows * row > h {
+            return None;
+        }
+        let (quiet, scale) = qr_fit(modules, w - text_w - air_x, h);
+        if scale == 0 {
+            return None;
+        }
+        let side = (modules + 2 * quiet) * scale;
+        let spare = (w - text_w).saturating_sub(side) / 3;
+        Some(QrLayout {
+            scale,
+            quiet,
+            blocks,
+            large,
+            qr_x: if w <= 128 {
+                (w - text_w - gap - side) / 2
+            } else {
+                spare
+            },
+            text_x: if w <= 128 {
+                w - text_w
+            } else {
+                2 * spare + side
+            },
+        })
+    };
+    // On the OLED a narrower column of text can double a one-pixel
+    // module. Keep the larger face and more blocks on ties.
+    let mut oled: Option<QrLayout> = None;
+    for (large, face) in [(true, faces.0), (false, faces.1)] {
         let mut best: Option<QrLayout> = None;
-        for blocks in (1..=BLOCKS_PER_LINE).rev() {
-            let cols = blocks * BLOCK + (blocks - 1);
-            let text_w = cols * cw;
-            let rows = chars.div_ceil(blocks * BLOCK);
-            if text_w + gap >= w || rows * row > h {
-                continue;
-            }
-            let (quiet, scale) = qr_fit(modules, w - text_w - gap, h);
-            if scale == 0 {
-                continue;
-            }
-            if best.is_none_or(|prior| scale > prior.scale) {
-                best = Some(QrLayout {
-                    scale,
-                    quiet,
-                    blocks,
-                    large,
-                });
-                if w <= 128 {
-                    return best;
-                }
+        for blocks in (2..=BLOCKS_PER_LINE).rev() {
+            if let Some(l) = place(large, face, blocks)
+                && best.is_none_or(|b| l.scale > b.scale)
+            {
+                best = Some(l);
             }
         }
-        if best.is_some() {
-            return best;
+        if let Some(l) = best.or_else(|| place(large, face, 1)) {
+            if w > 128 {
+                return Some(l);
+            }
+            if oled.is_none_or(|b| l.scale > b.scale) {
+                oled = Some(l);
+            }
         }
     }
-    None
+    oled
 }
 
+/// Keep complete derivation steps at both ends of a long path. In
+/// particular the final address index must never look like a shorter one.
+fn path_parts(path: &str, cols: usize) -> [&str; 3] {
+    if path.len() <= cols {
+        return [path, "", ""];
+    }
+    // Paths are ASCII, with at most 12 bytes per step (slash included).
+    // Both displays have room for the last step in half a line.
+    let budget = cols.saturating_sub("/...".len());
+    let tail = path
+        .match_indices('/')
+        .find(|(i, _)| path.len() - i <= budget.div_ceil(2))
+        .map_or("", |(i, _)| &path[i..]);
+    let head = path
+        .rmatch_indices('/')
+        .find(|(i, _)| *i <= budget - tail.len())
+        .map_or("", |(i, _)| &path[..i]);
+    [head, "/...", tail]
+}
+
+pub(crate) fn draw_path<C: Canvas + ?Sized>(
+    c: &mut C,
+    face: &dyn Face,
+    y: usize,
+    path: &str,
+    ink: Level,
+) {
+    use crate::text::{draw_text_in, width_of};
+    let parts = path_parts(path, c.width() / face.advance(b'0').max(1));
+    let span: usize = parts.iter().map(|s| width_of(face, s)).sum();
+    let mut x = c.width().saturating_sub(span) / 2;
+    for part in parts {
+        x = draw_text_in(c, face, x, y, part, ink);
+    }
+}
+
+/// Rows a caption takes across the top of a QR screen: its line in the small face and a
+/// gap either side, or nothing for no caption. Take it off the height given to
+/// [`qr_text_fit`] when comparing arrangements for a screen that will have one.
+pub fn qr_caption_band(small: &dyn Face, gap: usize, caption: &str) -> usize {
+    if caption.is_empty() {
+        0
+    } else {
+        small.line_height() + 4 * gap
+    }
+}
+
+/// Draw a QR code and its text without a path.
 pub fn qr_with_text<C: Canvas + ?Sized>(
     canvas: &mut C,
     faces: (&dyn Face, &dyn Face),
@@ -412,19 +496,39 @@ pub fn qr_with_text<C: Canvas + ?Sized>(
     get: impl Fn(usize, usize) -> bool,
     text: &str,
 ) -> Option<QrLayout> {
+    qr_with_caption(canvas, faces, gap, modules, get, text, "")
+}
+
+/// [`qr_text_fit`]'s arrangement, drawn: the symbol, `text` beside it in blocks, and
+/// `caption` -- which address this is, its path -- centred across the top in the small
+/// face and the secondary ink, when it is not empty. The symbol and text share what is
+/// left under it.
+#[allow(clippy::too_many_arguments)]
+pub fn qr_with_caption<C: Canvas + ?Sized>(
+    canvas: &mut C,
+    faces: (&dyn Face, &dyn Face),
+    gap: usize,
+    modules: usize,
+    get: impl Fn(usize, usize) -> bool,
+    text: &str,
+    caption: &str,
+) -> Option<QrLayout> {
     use crate::canvas::{INK, PAPER};
-    let (w, h) = (canvas.width(), canvas.height());
+    let (w, full_h) = (canvas.width(), canvas.height());
+    let band = qr_caption_band(faces.1, gap, caption);
+    let h = full_h.saturating_sub(band);
     let layout = qr_text_fit(faces, gap, modules, text.len(), w, h)?;
     let face = if layout.large { faces.0 } else { faces.1 };
     let cw = face.advance(b'0').max(1);
     let row = face.line_height() + gap;
-    let text_w = (layout.blocks * BLOCK + layout.blocks - 1) * cw;
     let rows = text.len().div_ceil(layout.blocks * BLOCK);
-    canvas.clear();
-    // The symbol sits in the middle of what is left after the text column.
+    canvas.fill_rect(0, 0, w, full_h, QR_SURROUND);
+    if band > 0 {
+        draw_path(canvas, faces.1, 2 * gap, caption, crate::q1::STRIP_INK);
+    }
     let side = (modules + 2 * layout.quiet) * layout.scale;
-    let qr_x = (w - text_w - gap).saturating_sub(side) / 2;
-    let qr_y = (h - side) / 2;
+    let qr_x = layout.qr_x;
+    let qr_y = band + (h - side) / 2;
     canvas.fill_rect(qr_x, qr_y, side, side, INK);
     for my in 0..modules {
         for mx in 0..modules {
@@ -440,11 +544,10 @@ pub fn qr_with_text<C: Canvas + ?Sized>(
         }
     }
 
-    let text_x = w - text_w;
-    let text_y = (h - rows * row) / 2;
+    let text_y = band + (h - rows * row) / 2;
     for (i, block) in text.as_bytes().chunks(BLOCK).enumerate() {
         let (r, c) = (i / layout.blocks, i % layout.blocks);
-        let x = text_x + c * (BLOCK + 1) * cw;
+        let x = layout.text_x + c * (BLOCK + 1) * cw;
         let y = text_y + r * row;
         if let Ok(s) = core::str::from_utf8(block) {
             draw_text(canvas, face, x, y, s);
@@ -653,13 +756,14 @@ mod tests {
             assert!(inked(&c, 0, top, 320, 240), "no bar drawn at phase {phase}");
             let mut plain = Gray320x240::new();
             message(&mut plain, &Layout::roomy(), "Deriving", "Taproot...", "");
-            // Above the bar rows the busy screen is exactly the message screen: the bar
-            // adds movement, it does not push the text around.
+            // Above the bar rows the busy screen is the message screen, inked in the same
+            // places (its note in the secondary ink): the bar adds movement, it does not
+            // push the text around.
             for y in 0..top {
                 for x in 0..320 {
                     assert_eq!(
-                        c.get(x, y),
-                        plain.get(x, y),
+                        c.get(x, y) != 0,
+                        plain.get(x, y) != 0,
                         "row {y} changed at phase {phase}"
                     );
                 }
@@ -716,8 +820,8 @@ mod tests {
                 assert_eq!(c.get(x, y), PAPER, "module pixel {dx},{dy}");
             }
         }
-        // And nothing was drawn outside the symbol.
-        assert!(!inked(&c, 0, 0, 320, y0));
+        // And nothing but the surround outside the symbol.
+        assert!((0..y0).all(|y| (0..320).all(|x| c.get(x, y) == QR_SURROUND)));
     }
 
     #[test]
@@ -750,18 +854,108 @@ mod tests {
     const TAPROOT: &str = "BC1P0XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQZK5JJ0";
 
     #[test]
-    fn roomy_panel_uses_the_largest_symbol_beside_the_whole_large_address() {
+    fn the_roomy_panel_shows_the_address_large_beside_the_biggest_symbol() {
         let mut c = Gray320x240::new();
         let got = qr_with_text(&mut c, q1_faces(), 2, 29, checker, TAPROOT).unwrap();
         assert!(got.large, "the Q1 has room for the large face");
         assert_eq!(got.blocks, 2);
         assert_eq!(got.scale, 6);
         assert_eq!(got.quiet, QUIET_ZONE);
-        // The last block must be visible at the bottom right.
         assert!(inked(&c, 280, 186, 320, 206));
         assert_eq!(
             qr_text_fit(q1_faces(), 2, 29, TAPROOT.len(), 320, 224),
             Some(got)
+        );
+    }
+
+    #[test]
+    fn a_caption_heads_the_screen_and_the_symbol_starts_below_it() {
+        use crate::q1::STRIP_INK as SECONDARY;
+        let mut c = Gray320x240::new();
+        let caption = "m/84'/0'/0'/0/12";
+        qr_with_caption(&mut c, q1_faces(), 2, 29, checker, NATIVE, caption).unwrap();
+        let band = qr_caption_band(q1_faces().1, 2, caption);
+        // The caption, in the quiet ink, inside its band.
+        assert!((0..band).any(|y| (0..320).any(|x| c.get(x, y) == SECONDARY)));
+        // Nothing of the symbol or the text up there.
+        assert!(
+            (0..band).all(|y| (0..320).all(|x| matches!(c.get(x, y), QR_SURROUND | SECONDARY)))
+        );
+        // And the symbol is still there, under it.
+        assert!((band..240).any(|y| (0..320).any(|x| c.get(x, y) == INK)));
+    }
+
+    #[test]
+    fn path_labels_keep_whole_steps_and_the_final_index() {
+        let path = "m/84h/1h/2147483647h/2147483647/2147483647/10000001";
+        assert_eq!(
+            path_parts(path, 45).concat(),
+            "m/84h/1h/2147483647h/.../2147483647/10000001"
+        );
+        let longest = format!("m{}", "/2147483647h".repeat(12));
+        for cols in [32, 45] {
+            for path in [path, longest.as_str(), "m/84h/1h/0h/0/1"] {
+                let shown = path_parts(path, cols).concat();
+                assert!(shown.len() <= cols);
+                if path.len() <= cols {
+                    assert_eq!(shown, path);
+                } else {
+                    let (head, tail) = shown.split_once("/.../").unwrap();
+                    assert!(path.starts_with(&format!("{head}/")));
+                    assert!(path.ends_with(&format!("/{tail}")));
+                    assert!(tail.ends_with(path.rsplit('/').next().unwrap()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_paths_change_only_the_caption_and_keep_the_final_digit_visible() {
+        use crate::canvas::Inset;
+        let mut a = Gray320x240::new();
+        let mut b = Gray320x240::new();
+        let render = |fb: &mut Gray320x240, caption: &str| {
+            qr_with_caption(
+                &mut Inset::new(fb, 16),
+                q1_faces(),
+                2,
+                29,
+                checker,
+                NATIVE,
+                caption,
+            )
+            .unwrap()
+        };
+        let short = render(&mut a, "m/84h/1h/0h/0/1");
+        let path = "m/84h/1h/2147483647h/2147483647/2147483647/10000001";
+        assert_eq!(render(&mut b, path), short);
+        let bottom = 16 + qr_caption_band(q1_faces().1, 2, path);
+        assert!((bottom..240).all(|y| (0..320).all(|x| a.get(x, y) == b.get(x, y))));
+        assert_eq!(
+            render(
+                &mut a,
+                "m/84h/1h/2147483647h/2147483647/2147483647/10000000"
+            ),
+            short
+        );
+        assert!((16..bottom).any(|y| (308..320).any(|x| a.get(x, y) != b.get(x, y))));
+    }
+
+    #[test]
+    fn neither_half_runs_into_the_edge() {
+        let mut c = Gray320x240::new();
+        let got = qr_with_text(&mut c, q1_faces(), 2, 29, checker, TAPROOT).unwrap();
+        let cw = q1_faces().0.advance(b'0');
+        let text_w = (got.blocks * BLOCK + got.blocks - 1) * cw;
+        let side = (29 + 2 * got.quiet) * got.scale;
+        assert!(got.qr_x >= 2, "the symbol is against the left edge");
+        assert!(
+            got.text_x >= got.qr_x + side + 2,
+            "the text touches the symbol"
+        );
+        assert!(
+            got.text_x + text_w + 2 <= 320,
+            "the text is against the right edge"
         );
     }
 
@@ -796,9 +990,8 @@ mod tests {
             // The last block's own column is inside the panel.
             let cw = face.advance(b'0');
             let last = (text.len().div_ceil(BLOCK) - 1) % got.blocks;
-            let text_w = (got.blocks * BLOCK + got.blocks - 1) * cw;
             assert!(
-                (128 - text_w) + last * (BLOCK + 1) * cw + BLOCK * cw <= 128,
+                got.text_x + last * (BLOCK + 1) * cw + BLOCK * cw <= 128,
                 "{name}"
             );
         }

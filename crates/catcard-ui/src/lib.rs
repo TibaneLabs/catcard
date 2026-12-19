@@ -15,6 +15,7 @@ pub mod bitcan;
 pub mod calc;
 pub mod canvas;
 pub mod display;
+pub mod explorer;
 pub mod face;
 pub mod field;
 pub mod flappy;
