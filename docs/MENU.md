@@ -194,15 +194,18 @@ If either file is missing or a check fails, export again to working storage. Rem
 only copies you know are incomplete, using `Utils` → `Browse files`. Some exports
 are unsigned by design. Repeat an interrupted unsigned export before using it.
 
-## Preview the Q1 screens
+## Preview the Mk and Q1 screens
 
-From the workspace root, run `cargo screens --locked` to write seven 320×240
-PNGs under `out/screens/`. Use `cargo screens --locked -- /tmp/q1` to choose
-another directory. Running the command again replaces the named previews.
+Run `cargo screens --locked` and open `out/screens/index.html`. The default
+is Q1. For the 128×64 OLED, use `cargo screens --locked -- out/mk4 --board mk4`
+and open `out/mk4/index.html`. Use the selector or arrow keys to switch
+examples. Choose `mk3` or `mk5` for the other boards.
 
-The previews cover PIN entry, the home grid, Settings, a sign-in question,
-an address QR and both ends of a scrolling transaction review. They use
-the firmware's drawing functions and RGB565 palettes with fixed sample data.
+Use `--list` to see scene names. Repeat `--filter` to select matching
+names. For example, `cargo screens --locked -- --filter review --scale 2`
+renders the Q1 review at twice its native size. The default scale is 1.
+
+The previews use the firmware's drawing functions and RGB565 palettes with fixed sample data.
 The example addresses have invalid checksums. The tool runs entirely on the
 host and does not read any wallet or device data.
 

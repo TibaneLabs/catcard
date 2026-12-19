@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CatCard @board@</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#171716;color:#f8f6f1;font:15px system-ui;color-scheme:dark}
+main{width:min(100% - 32px, 768px);margin:clamp(24px,8vh,84px) auto}
+header,nav,footer{display:flex;align-items:center;gap:8px;justify-content:space-between}
+header{margin-bottom:20px}strong{font-size:20px}span,footer{color:#bab9b4;font-variant-numeric:tabular-nums}
+img{image-rendering:pixelated;display:block;width:100%;height:auto;background:black}
+nav{margin:18px 0 12px}
+select,button{font:inherit;color:inherit;background:#262624;border:1px solid #474743;border-radius:8px;padding:8px 12px;min-height:42px;cursor:pointer}
+select{min-width:0;flex:1}button{font-size:20px;padding:4px 14px}
+button:hover,select:hover{border-color:#f6b366}
+footer{font-size:13px}
+</style>
+<main>
+<header><strong>CatCard @board@</strong><span>128 × 64 OLED</span></header>
+<img src="@first@.png" width="128" height="64" alt="Device preview">
+<nav>
+<select aria-label="Screen">@options@</select>
+<button aria-label="Previous screen">←</button><button aria-label="Next screen">→</button>
+</nav>
+<footer><span>Host render · Sample data</span><output></output></footer>
+</main>
+<script>
+const menu=document.querySelector('select'), img=document.querySelector('img');
+function show(){
+  img.src=menu.value;
+  img.alt=menu.selectedOptions[0].text;
+  document.querySelector('output').value=(menu.selectedIndex+1)+' / '+menu.length;
+}
+function step(n){menu.selectedIndex=(menu.selectedIndex+n+menu.length)%menu.length;show()}
+menu.onchange=show;
+document.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>step(i?1:-1));
+document.onkeydown=e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}
+};
+show();
+</script>
+</html>
