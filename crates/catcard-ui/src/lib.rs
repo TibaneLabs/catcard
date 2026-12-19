@@ -29,6 +29,7 @@ pub mod mk;
 pub mod nav;
 pub mod pager;
 pub mod pinentry;
+pub mod pinpage;
 pub mod q1;
 pub mod qwerty;
 pub mod scramble;

@@ -1,9 +1,8 @@
-//! A shuffled number row for PIN entry: stock's "Scramble Keys".
+//! Shuffled digits for PIN entry.
 //!
-//! With it on, the key printed `1` does not type a 1. The screen shows, under each key's
-//! label, the digit that key types this time, and the order is drawn again for each half of
-//! the PIN. Someone who watched the fingers -- or reads the smudges afterwards -- learns
-//! positions, and positions no longer mean digits.
+//! The screen shows the digit each physical key types, in a grid on the Mk
+//! keypad and under its printed label on the Q1. The order is drawn again
+//! for each half of the PIN. A key can still map to its own label.
 //!
 //! **What must never go wrong is the mapping.** A layout that typed something other than
 //! what it showed would spend a PIN attempt on every login, and thirteen of those brick the
@@ -14,8 +13,7 @@
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct Layout([u8; 10]);
 
-/// The labels, in the order the keys sit on the Q1's number row -- and the order the
-/// legend is drawn in on every board.
+/// The labels in the order the keys sit on the Q1's number row.
 pub const LABELS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
 
 impl Layout {

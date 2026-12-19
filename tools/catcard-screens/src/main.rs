@@ -7,14 +7,12 @@ use catcard_ui::{
     approval::{self, Approval},
     art::menuicons as art,
     canvas::{Canvas, Gray320x240, Inset},
-    field::{self, Field, Skin},
     grid::{self, Cell},
     helpstrip::{self, Strip},
     q1::{self, BAR_H, CANCEL, CONFIRM, FONTS},
     scroll::{self, Line, ScrollView, Size},
     st7789::{GREYS, HEIGHT, SLATE, WIDTH},
     statusbar::{self, Charge, Power, Status},
-    text::{centred, draw_text},
     widgets::{self, Layout},
 };
 use std::{env, fs, io, path::PathBuf};
@@ -31,8 +29,13 @@ struct Preview {
 const SCREENS: &[Preview] = &[
     Preview {
         name: "login",
-        palette: art::PALETTE,
-        paint: login,
+        palette: catcard_ui::theme::PAGE,
+        paint: |c| login(c, false),
+    },
+    Preview {
+        name: "pin-scrambled",
+        palette: catcard_ui::theme::PAGE,
+        paint: |c| login(c, true),
     },
     Preview {
         name: "home",
@@ -75,8 +78,10 @@ impl Preview {
             power: Some(Power::Battery(Some(Charge::ThreeQuarters))),
             ..Status::default()
         };
-        if self.name != "login" {
+        if self.name != "login" && !self.name.starts_with("pin-") {
             status.fingerprint = Some([0xab, 0xcd, 0x12, 0x34]);
+        } else {
+            status.key = "";
         }
         statusbar::render(&mut fb, FONTS.small, &status);
         let mut pixels = Vec::with_capacity(WIDTH * HEIGHT);
@@ -88,17 +93,25 @@ impl Preview {
     }
 }
 
-fn login(c: &mut Surface<'_>) {
-    let fields = [Field::marks("....", 6).live(true), Field::marks("", 6)];
-    let top = 42;
-    let below = field::stack(c, &Layout::roomy(), top, &fields, Skin::Paper, true);
-    let face = FONTS.body;
-    for (y, text) in [
-        (top - face.line_height() - 6, "PIN prefix"),
-        (below + 6, "accept for the words"),
-    ] {
-        draw_text(c, face, centred(face, text, c.width()), y, text);
-    }
+fn login(c: &mut Surface<'_>, scrambled: bool) {
+    use catcard_ui::{
+        pinpage::{self, PinPage},
+        scramble::Layout as KeyLayout,
+    };
+    let mut draws = [5, 0, 6, 2, 4, 1, 3, 0, 1].into_iter();
+    let page = PinPage {
+        typed: 4,
+        first: 4,
+        max: 6,
+        min: 2,
+        words: scrambled.then_some(["orbit", "lantern"]),
+        busy: false,
+        caret: true,
+        tries: None,
+        legend: scrambled
+            .then(|| KeyLayout::shuffled(|_| Ok::<_, ()>(draws.next().unwrap())).unwrap()),
+    };
+    pinpage::draw(c, &Layout::roomy(), &page);
 }
 
 fn home(c: &mut Surface<'_>) {
