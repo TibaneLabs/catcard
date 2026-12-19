@@ -527,7 +527,7 @@ pub fn draw_with_marks(
 ) {
     use catcard_ui::art::rgba;
     reset_origin(panel);
-    let palette = &catcard_ui::st7789::SLATE;
+    let palette = &catcard_ui::theme::LIST;
 
     // Exactly what this frame's marks need, and nothing for a list with none: every
     // document screen comes through here.
@@ -1180,18 +1180,7 @@ pub const LAYOUT: catcard_ui::widgets::Layout<'static> = catcard_ui::widgets::La
 /// On the mono panel the title and body are the same 7x14 face -- bigger than the old
 /// 4x6 body, so menus and words read at arm's length.
 #[cfg(not(feature = "board-q1"))]
-pub const FONTS: catcard_ui::scroll::Fonts<'static> = catcard_ui::scroll::Fonts {
-    title: &catcard_ui::font::peep7x14::FONT,
-    body: &catcard_ui::font::peep7x14::FONT,
-    small: &catcard_ui::font::misc4x6::FONT,
-    gap: 1,
-    margin: 2,
-    // One bit a pixel on the glass: a row's mark is drawn in its own one-bit art.
-    colour: false,
-    // Three columns of a 128-wide row, which is as much as this panel can give up, and
-    // on two colours a wider bar is a wall. The track is dotted -- see `scroll`.
-    scrollbar: 3,
-};
+pub use catcard_ui::mk::{CANCEL, CONFIRM, FONTS};
 /// Panel height in pixels, for sizing a pager window against a layout at runtime (the
 /// number of rows depends on the body face, which the words layout changes).
 #[cfg(not(feature = "board-q1"))]
@@ -1301,16 +1290,6 @@ pub const GLIDE_FRAMES: usize = 3;
 #[cfg(feature = "board-q1")]
 pub const GLIDE_PAUSE_CYCLES: u32 = 0;
 
-/// What this board's confirm key is labelled with. The mk pads carry a tick moulded into
-/// the cap; the Q1's key is printed ENTER.
-/// Source: gpio-peripherals.md §Q/Q1 "Key decode" [C] for the Q1 legend.
-#[cfg(not(feature = "board-q1"))]
-pub const CONFIRM: catcard_ui::icons::KeyMark =
-    catcard_ui::icons::KeyMark::Icon(&catcard_ui::icons::CHECK);
-/// What this board's cancel key is labelled with: a cross moulded into the cap.
-#[cfg(not(feature = "board-q1"))]
-pub const CANCEL: catcard_ui::icons::KeyMark =
-    catcard_ui::icons::KeyMark::Icon(&catcard_ui::icons::CROSS);
 /// What to call the confirm key in a line of running text, as it is marked on this board.
 #[cfg(not(feature = "board-q1"))]
 pub const CONFIRM_KEY: &str = "y";
@@ -1354,13 +1333,9 @@ static DRAWING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool:
 /// one. A flush that fails is not worth stopping for -- the device is still reachable over
 /// USB, and the next draw tries again.
 ///
-/// Every ordinary screen paints in [`SLATE`](catcard_ui::st7789::SLATE): white on the
-/// `#303030` the icons are drawn on, so a list of rows and a grid of pictures are the
-/// same surface. The splash and About screens are the exception -- they draw through the
-/// artwork's own palette, which has that same background at index 0 and its own colours
-/// above it.
+/// Lists and the icon grid share a background. Artwork has its own palette.
 pub fn draw(panel: &mut Panel, f: impl FnOnce(&mut Surface<'_>)) {
-    draw_with(panel, &catcard_ui::st7789::SLATE, f)
+    draw_with(panel, &catcard_ui::theme::LIST, f)
 }
 
 /// [`draw`], with the content drawn through a palette of the screen's choosing.
@@ -1463,7 +1438,7 @@ pub const FIELD_TOP: usize = 12;
 /// On the OLED there is one palette and this is [`draw`].
 pub fn draw_field_page(panel: &mut Panel, f: impl FnOnce(&mut Surface<'_>)) {
     #[cfg(feature = "board-q1")]
-    draw_with(panel, &catcard_ui::art::menuicons::PALETTE, f);
+    draw_with(panel, &catcard_ui::theme::PAGE, f);
     #[cfg(not(feature = "board-q1"))]
     draw(panel, f);
 }

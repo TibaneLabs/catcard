@@ -1,13 +1,13 @@
 //! Q1 display conventions shared by the firmware and the host screen renderer.
 
 use crate::canvas::{Canvas, Inset, Level, PAPER};
-use crate::icons::{KeyMark, draw_answer_row};
+use crate::icons::KeyMark;
 use crate::scroll::{self, Fonts, ScrollView, Size};
-use crate::st7789::{SLATE, WIDTH, rgb565};
+use crate::st7789::WIDTH;
 
 /// Reserved status rows, including the separator.
 pub const BAR_H: usize = 16;
-pub const STRIP_INK: Level = 9;
+pub const STRIP_INK: Level = crate::theme::SECONDARY;
 // Q1 labels match the printed keys. Source: hw-reference/gpio-peripherals.md §Q/Q1 [C].
 pub const CONFIRM: KeyMark = KeyMark::Word("ENTER");
 pub const CANCEL: KeyMark = KeyMark::Word("CANCEL");
@@ -23,6 +23,21 @@ pub const FONTS: Fonts<'static> = Fonts {
     scrollbar: 6,
 };
 
+/// The computer can request multiple samples during this pairing.
+pub fn rng_approval() -> crate::approval::Approval<'static> {
+    crate::approval::Approval {
+        head: "Share RNG samples?",
+        art: Some(&crate::art::menuicons::ANALYZE_RNG),
+        main: "Raw random bytes for the paired computer",
+        small: &[
+            "No seed or keys. No wallet uses these bytes.",
+            "Your choice lasts for this session.",
+        ],
+        yes: (CONFIRM, "share"),
+        no: (CANCEL, "refuse"),
+    }
+}
+
 /// Write a label and right-aligned value in the fixed-pitch review or menu
 /// face. Always keep both strings whole, even when the result needs wrapping.
 pub fn columns(
@@ -36,25 +51,19 @@ pub fn columns(
     write!(out, "{label} {value:>width$}")
 }
 
-/// The review uses plain bitmap fonts. Reserve one shade for warning text.
-pub const REVIEW_PALETTE: [u16; 16] = {
-    let mut palette = SLATE;
-    palette[scroll::WARNING as usize] = rgb565(31, 42, 5);
-    palette
-};
+/// Use the same warning colour in reviews and lists.
+pub const REVIEW_PALETTE: [u16; 16] = crate::theme::LIST;
 
 /// Draw the review inside the content area, keeping its actions fixed at the
 /// foot. The resulting viewport also governs which action ENTER will take.
 pub fn review<C: Canvas + ?Sized>(canvas: &mut C, view: &mut ScrollView<'_>, at_end: &str) {
-    let small = FONTS.small;
-    let foot = small.line_height() + 8;
+    let foot = crate::approval::answers_height(&FONTS, CONFIRM, CANCEL);
     let (w, top) = (canvas.width(), canvas.height().saturating_sub(foot));
     view.set_height(top);
     scroll::render(&mut Inset::band(canvas, 0, foot), view);
     canvas.fill_rect(0, top, w, foot, PAPER);
-    canvas.fill_rect(0, top, w, 1, STRIP_INK);
     let enter = if view.at_end() { at_end } else { "more" };
-    draw_answer_row(canvas, small, top + 5, (CONFIRM, enter), (CANCEL, "reject"));
+    crate::approval::draw_answers(canvas, &FONTS, top, (CONFIRM, enter), (CANCEL, "reject"));
 }
 
 #[cfg(test)]
@@ -92,7 +101,7 @@ mod tests {
         assert!(view.at_end());
         review(&mut panel, &mut view, "sign");
         assert!(!view.at_end());
-        let top = panel.height() - FONTS.small.line_height() - 8;
+        let top = panel.height() - crate::approval::answers_height(&FONTS, CONFIRM, CANCEL);
         for row in [0, 1] {
             let start = row * (FONTS.body.line_height() + FONTS.gap);
             assert!(

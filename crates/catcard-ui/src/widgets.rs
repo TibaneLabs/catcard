@@ -108,6 +108,31 @@ impl Layout<'_> {
     }
 }
 
+/// Draw a Q1 page title and return the first row below its separator.
+pub fn header<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, title: &str) -> usize {
+    let w = c.width();
+    let lh = l.title.line_height();
+    draw_text(c, l.title, centred(l.title, title, w), 0, title);
+    c.fill_rect(
+        l.margin,
+        lh + 3,
+        w.saturating_sub(2 * l.margin),
+        1,
+        crate::theme::RULE,
+    );
+    lh + l.gap + 8 + l.margin
+}
+
+/// Between a caption and what it names: close enough to belong to it.
+pub const CAPTION_GAP: usize = 4;
+
+/// `text` centred on `y` in the body face and the secondary ink: a hint about what to do.
+pub fn hint<C: Canvas + ?Sized>(c: &mut C, l: &Layout<'_>, y: usize, text: &str) -> usize {
+    let x = centred(l.body, text, c.width());
+    crate::text::draw_text_in(c, l.body, x, y, text, crate::theme::SECONDARY);
+    y + l.body.line_height() + l.gap
+}
+
 /// A titled, scrolling list with a `>` at the cursor, and `^` / `v` when there is more
 /// above or below. `note` goes under the title in the body face; pass `""` for none.
 ///
@@ -155,6 +180,19 @@ pub fn menu<C: Canvas + ?Sized>(
     }
 }
 
+/// A caption at `(x, y)` in the body face and the secondary ink: what the thing below it
+/// is. Returns the row under it, with a little air.
+pub fn caption<C: Canvas + ?Sized>(
+    c: &mut C,
+    l: &Layout<'_>,
+    x: usize,
+    y: usize,
+    text: &str,
+) -> usize {
+    crate::text::draw_text_in(c, l.body, x, y, text, crate::theme::SECONDARY);
+    y + l.body.line_height() + CAPTION_GAP
+}
+
 /// A titled screen of left-aligned lines, as many as fit.
 pub fn info<C: Canvas + ?Sized, S: AsRef<str>>(
     canvas: &mut C,
@@ -164,6 +202,15 @@ pub fn info<C: Canvas + ?Sized, S: AsRef<str>>(
 ) {
     canvas.clear();
     let w = canvas.width();
+    if has_room(canvas) {
+        // The page heading every other page on the panel has, and the lines under it.
+        let top = header(canvas, l, title);
+        let rows = canvas.height().saturating_sub(top) / l.pitch();
+        for (i, line) in lines.iter().take(rows).enumerate() {
+            draw_text(canvas, l.body, l.margin, top + i * l.pitch(), line.as_ref());
+        }
+        return;
+    }
     draw_text(canvas, l.title, centred(l.title, title, w), 0, title);
     for (i, line) in lines.iter().take(l.rows(canvas.height())).enumerate() {
         draw_text(
@@ -176,11 +223,66 @@ pub fn info<C: Canvas + ?Sized, S: AsRef<str>>(
     }
 }
 
+/// A titled screen of facts, each a name and what it is: `("Board", "q1")`.
+///
+/// On a panel with room the names run down the left in the secondary ink and the values
+/// down the right in full ink, so the eye reads the column it came for. On the OLED each
+/// is one line, the name then the value, as [`info`] would draw it.
+pub fn facts<C: Canvas + ?Sized>(
+    canvas: &mut C,
+    l: &Layout<'_>,
+    title: &str,
+    rows: &[(&str, &str)],
+) {
+    use crate::text::{draw_text_in, width_of};
+    canvas.clear();
+    let w = canvas.width();
+    let space = l.body.advance(b' ');
+    if has_room(canvas) {
+        let top = header(canvas, l, title);
+        let fit = canvas.height().saturating_sub(top) / l.pitch();
+        for (i, (name, value)) in rows.iter().take(fit).enumerate() {
+            let y = top + i * l.pitch();
+            draw_text_in(canvas, l.body, l.margin, y, name, crate::theme::SECONDARY);
+            // At the right where both fit with room between; straight after the name
+            // where they would not, so a long value is never drawn over its name.
+            let vw = width_of(l.body, value);
+            let right = w.saturating_sub(l.margin + vw);
+            let after = l.margin + width_of(l.body, name) + 2 * space;
+            draw_text(canvas, l.body, right.max(after), y, value);
+        }
+        return;
+    }
+    draw_text(canvas, l.title, centred(l.title, title, w), 0, title);
+    for (i, (name, value)) in rows.iter().take(l.rows(canvas.height())).enumerate() {
+        let y = l.body_top() + i * l.pitch();
+        let x = draw_text(canvas, l.body, l.margin, y, name);
+        draw_text(canvas, l.body, x + space, y, value);
+    }
+}
+
+/// Whether a canvas is a panel with room -- the Q1's -- rather than the 64-row OLED, whose
+/// pages keep the layout they were drawn with.
+fn has_room<C: Canvas + ?Sized>(c: &C) -> bool {
+    c.height() >= 128
+}
+
 /// A heading and up to two lines under it, the block centred on the canvas: "Installing /
 /// do not disconnect". Empty lines take no ink but keep their place.
+///
+/// On a panel with room, a line too wide for it -- a file's path, a long reason -- wraps
+/// onto rows of its own rather than running off both edges, up to three of them. Lines
+/// that fit are laid out exactly as before, so a screen drawn with short lines does not
+/// move.
 pub fn message<C: Canvas + ?Sized>(canvas: &mut C, l: &Layout<'_>, head: &str, a: &str, b: &str) {
     canvas.clear();
     let (w, h) = (canvas.width(), canvas.height());
+    let room = w.saturating_sub(2 * l.margin);
+    let wide = |t: &str| crate::text::width_of(l.body, t) > room;
+    if has_room(canvas) && (wide(a) || wide(b)) {
+        wrapped_message(canvas, l, head, [a, b]);
+        return;
+    }
     let under = l.title.line_height() + 2 * l.gap + l.body.line_height();
     let block = under + l.pitch();
     let top = h.saturating_sub(block) / 2;
@@ -188,6 +290,28 @@ pub fn message<C: Canvas + ?Sized>(canvas: &mut C, l: &Layout<'_>, head: &str, a
     let y = top + l.title.line_height() + 2 * l.gap;
     draw_text(canvas, l.body, centred(l.body, a, w), y, a);
     draw_text(canvas, l.body, centred(l.body, b, w), y + l.pitch(), b);
+}
+
+/// [`message`] with its lines wrapped to the panel, each over at most three rows, the
+/// block centred as a whole.
+fn wrapped_message<C: Canvas + ?Sized>(
+    canvas: &mut C,
+    l: &Layout<'_>,
+    head: &str,
+    lines: [&str; 2],
+) {
+    let (w, h) = (canvas.width(), canvas.height());
+    let room = w.saturating_sub(2 * l.margin);
+    let sets = lines.map(|t| crate::text::wrap::<_, 3>(l.body, t, room).0);
+    let rows: usize = sets.iter().map(|r| r.len()).sum();
+    let block = l.title.line_height() + 2 * l.gap + rows * l.pitch();
+    let mut y = h.saturating_sub(block) / 2;
+    draw_text(canvas, l.title, centred(l.title, head, w), y, head);
+    y += l.title.line_height() + 2 * l.gap;
+    for r in sets.iter().flatten() {
+        draw_text(canvas, l.body, centred(l.body, r, w), y, r);
+        y += l.pitch();
+    }
 }
 
 /// How tall the busy bar is: the progress bar's rows, but never a single one.
@@ -455,6 +579,25 @@ pub fn qr_with_text<C: Canvas + ?Sized>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn facts_read_as_names_and_values() {
+        use crate::theme::SECONDARY;
+        let l = Layout::roomy();
+        let mut c = Gray320x240::new();
+        facts(&mut c, &l, "Boot", &[("HAL", "ok"), ("Board", "q1")]);
+        let top = 40;
+        let row = |y0: usize, xs: core::ops::Range<usize>, want| {
+            (y0..y0 + l.body.line_height()).any(|y| xs.clone().any(|x| c.get(x, y) == want))
+        };
+        let first = (top..240)
+            .find(|&y| (0..320).any(|x| c.get(x, y) == SECONDARY))
+            .unwrap();
+        // The name at the left, quiet; the value at the right, in full ink.
+        assert!(row(first, 0..40, SECONDARY));
+        assert!(!row(first, 0..160, INK), "the name is not quiet");
+        assert!(row(first, 280..320, INK), "the value is not at the right");
+    }
+
     use super::*;
     use crate::canvas::{Gray320x240, INK, PAPER};
     use crate::framebuffer::Mono128x64;

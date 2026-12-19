@@ -171,23 +171,11 @@ pub fn serve(ui: &mut Ui<'_>) {
         with(|s| s.consent.answer(session, false));
         return;
     }
-    let small: [&str; 2] = [
-        "Never your seed or keys; these bytes are not used for any wallet.",
-        "Asked once while this computer stays paired.",
-    ];
-    let page = catcard_ui::approval::Approval {
-        head: "Share RNG samples?",
-        // The Utils grid's Analyze RNG picture: the same subject, looked at from a
-        // computer instead.
-        #[cfg(feature = "board-q1")]
-        art: Some(&catcard_ui::art::menuicons::ANALYZE_RNG),
-        #[cfg(not(feature = "board-q1"))]
-        art: None,
-        main: "Raw bytes from this device's random generators, for the paired computer.",
-        small: &small,
-        yes: (display::CONFIRM, "share"),
-        no: (display::CANCEL, "refuse"),
-    };
+    #[cfg(feature = "board-q1")]
+    let page = catcard_ui::q1::rng_approval();
+    #[cfg(not(feature = "board-q1"))]
+    display::draw_field_page(ui.panel, catcard_ui::approval::mk_rng_approval);
+    #[cfg(feature = "board-q1")]
     display::draw_field_page(ui.panel, |c| {
         catcard_ui::approval::draw(c, &display::FONTS, &page)
     });
