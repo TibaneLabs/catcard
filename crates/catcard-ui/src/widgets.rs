@@ -30,7 +30,7 @@ impl Layout<'static> {
     /// geometry the screens were first drawn with -- note at 15, rows from 21 every 7.
     pub const fn compact() -> Self {
         Self {
-            title: &peep7x14::FONT,
+            title: &crate::font::mk::Body,
             body: &misc4x6::FONT,
             gap: 1,
             margin: 2,
@@ -53,8 +53,8 @@ impl Layout<'static> {
     /// rather than six cramped ones.
     pub const fn compact_words() -> Self {
         Self {
-            title: &peep7x14::FONT,
-            body: &peep7x14::FONT,
+            title: &crate::font::mk::Body,
+            body: &crate::font::mk::Body,
             gap: 1,
             margin: 2,
         }
