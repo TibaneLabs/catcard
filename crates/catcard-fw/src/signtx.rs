@@ -1763,17 +1763,116 @@ fn write_output(storage: Storage, path: &str, bytes: &[u8]) -> Result<(), &'stat
     menu::write_storage_file(storage, path, bytes)
 }
 
-/// Show what signing would authorise, a page of outputs at a time, and ask. True if the
-/// owner confirmed on the last page.
-///
-/// The fee and the destinations are the point of the screen, so they are what it leads
-/// with: how much leaves, to where, and what the miner takes. `fill` writes the outputs
-/// from a given index into a page and says how many it wrote; it is called once per page,
-/// so a transaction with a thousand outputs costs a thousand rows of screen and nothing
-/// else. The Sign key is offered on the last page only: the confirm key on any earlier
-/// page turns it, and cancel on any page refuses the whole transaction. Every output is
-/// therefore on a screen -- read to its end, since `scroll_choice` takes confirm only at
-/// the end of a page -- before the key that signs them all exists.
+/// Relative locks shown individually before counting the remainder.
+const MAX_RELATIVE_SHOWN: usize = 4;
+
+fn unknown_fee_note(summary: &psbtview::Summary, mut say: impl FnMut(Row)) {
+    use core::fmt::Write as _;
+    if !summary.fee_known {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(
+            line,
+            "{} input(s) unverified: fee cap not checked",
+            summary.unpriced
+        );
+        say(line);
+    }
+}
+
+/// Extra facts and warnings are identical on the Q1 and the OLEDs.
+fn review_notes(
+    psbt: &Psbt<'_>,
+    summary: &psbtview::Summary,
+    unlisted: usize,
+    mut say: impl FnMut(Row),
+) {
+    use core::fmt::Write as _;
+    // A computer's request signs only the keys it listed. Inputs this wallet could
+    // sign with another key are left alone, and the review says how many, so a
+    // transaction that comes back short of a signature is not a surprise.
+    if unlisted > 0 {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(line, "{unlisted} more of ours NOT signed: not asked for");
+        say(line);
+    }
+
+    // A bare P2PK input has no address to show, so the review says what it is.
+    // Source: hw-reference/firmware-features.md §3 (P2PK signable) [C]
+    if summary.p2pk_inputs > 0 {
+        let mut line = Row::new();
+        let _ = write!(line, "{} P2PK input(s)", summary.p2pk_inputs);
+        say(line);
+    }
+
+    // An opted-in transaction is signed under the unified message, which only the
+    // chain that implements that rule verifies. Said here because it is the one
+    // thing about this transaction the owner cannot see from the amounts: everything
+    // else on this screen reads the same either way.
+    #[cfg(feature = "multichain")]
+    if summary.opted_in {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(line, "OPT-IN sighash: fork only");
+        say(line);
+    }
+
+    // An unusual sighash type was already warned about on its own screen; the row
+    // here is so the review still says it once the warning is gone.
+    if summary.odd_total > 0 {
+        let mut line = Row::new();
+        line.warning = true;
+        let _ = write!(line, "{} input(s) NOT SIGHASH_ALL", summary.odd_total);
+        say(line);
+    }
+
+    // Timelocks, only when set. An absolute lock the network will not enforce --
+    // every input final -- is said to be ineffective rather than left looking like
+    // a promise. Source: hw-reference/firmware-features.md §5 "Relative and absolute
+    // timelocks are surfaced"; help-and-warning-screens.md "odd-locktime" [C]
+    if let Some(lock) = timelock::absolute(psbt) {
+        let mut line = Row::new();
+        let _ = match lock.lock {
+            timelock::Absolute::Height(h) => write!(line, "Locktime: block {h}"),
+            timelock::Absolute::Time(t) => write!(line, "Locktime: unix time {t}"),
+        };
+        if !lock.effective {
+            line.warning = true;
+            let _ = write!(line, " (INEFFECTIVE)");
+        }
+        say(line);
+    }
+    let tx = psbt.unsigned_tx();
+    let mut relatives = 0usize;
+    for (input, lock) in timelock::relatives(&tx) {
+        relatives += 1;
+        if relatives > MAX_RELATIVE_SHOWN {
+            continue;
+        }
+        let mut line = Row::new();
+        let _ = match lock {
+            timelock::Relative::Blocks(b) => {
+                write!(line, "input {input}: wait {b} blocks")
+            }
+            timelock::Relative::Seconds(s) => write!(line, "input {input}: wait {s} s"),
+        };
+        say(line);
+    }
+    if relatives > MAX_RELATIVE_SHOWN {
+        let mut line = Row::new();
+        let _ = write!(
+            line,
+            "and {} more timelocked input(s)",
+            relatives - MAX_RELATIVE_SHOWN
+        );
+        say(line);
+    }
+}
+
+/// Display one complete destination on Mk, two on Q1. Retain the eight-output
+/// fetch window so that paging and rereading a nearby address do not repeatedly
+/// derive the same keys. Moving back across a boundary reloads that window.
 pub(crate) fn review(
     ui: &mut Ui<'_>,
     psbt: &Psbt<'_>,
@@ -1782,417 +1881,178 @@ pub(crate) fn review(
     unlisted: usize,
     fill: &mut dyn FnMut(usize, &mut [psbtview::Destination]) -> usize,
 ) -> bool {
-    let mut page = [psbtview::Destination::BLANK; PAGE];
-    let mut start = 0usize;
-    loop {
-        let got = fill(start, &mut page);
-        let mut shown = got;
-        let last = loop {
-            let last = start + shown >= summary.outputs;
-            // A page that filled nothing and is not the last would be an output nobody
-            // sees. Refuse rather than sign past it; `destinations_from` does not do this,
-            // but the rule is stated here so no caller can.
-            if shown == 0 && !last {
-                return false;
-            }
-            match review_page(
-                ui,
-                psbt,
-                summary,
-                signable,
-                unlisted,
-                &page[..shown],
-                start,
-                last,
-            ) {
-                Page::Answered(false) => return false,
-                Page::Answered(true) => break last,
-                // More text than a screen's document holds -- long keys, warnings under
-                // every output, a narrow panel. The same outputs, fewer to a page, until
-                // they fit; one that does not fit alone is not shown, so not signed.
-                Page::TooLong if shown > 1 => shown /= 2,
-                Page::TooLong => {
-                    crate::catlog!("sign: output {} does not fit a review page", start + 1);
-                    return false;
-                }
-            }
-        };
-        if last {
-            return true;
-        }
-        start += shown;
-    }
-}
+    #[cfg(feature = "board-q1")]
+    use catcard_ui::canvas::Canvas;
+    use catcard_ui::keypad::{Event, KEYS, Key};
+    use catcard_ui::txreview::{self, Fee, Note, Output, Unusual};
+    use heapless::{String, Vec};
 
-/// How a page of the review ended.
-enum Page {
-    /// The owner answered: true for the confirm key on a page read to its end.
-    Answered(bool),
-    /// The page did not fit the screen's document and was not shown.
-    TooLong,
-}
-
-/// One page of the review: the totals and warnings on the first, the outputs from
-/// `start`, and on the last page the Sign key.
-#[allow(clippy::too_many_arguments)]
-fn review_page(
-    ui: &mut Ui<'_>,
-    psbt: &Psbt<'_>,
-    summary: &psbtview::Summary,
-    signable: usize,
-    unlisted: usize,
-    shown: &[psbtview::Destination],
-    start: usize,
-    last: bool,
-) -> Page {
-    use catcard_ui::scroll::{Line, ScrollView};
-    use core::fmt::Write as _;
-
-    /// Lines a page can hold: the totals and their warnings, the timelocks, up to three
-    /// per output (the amount, the address or key, and a change warning), the page note
-    /// and the key hint.
-    const LINES: usize = 12 + MAX_RELATIVE_SHOWN + 3 * PAGE;
-    /// Relative locks named on the first page before the rest are only counted.
-    const MAX_RELATIVE_SHOWN: usize = 4;
-    /// A row of the page's text, which remembers whether anything written to it was cut
-    /// off: a row short of its end is a page that cannot be shown whole.
-    struct Text {
-        text: heapless::String<72>,
-        cut: bool,
-        small: bool,
-        warning: bool,
-    }
-    impl Text {
-        const fn new() -> Self {
-            Self {
-                text: heapless::String::new(),
-                cut: false,
-                small: false,
-                warning: false,
-            }
-        }
-        #[cfg(feature = "board-q1")]
-        fn columns(
-            &mut self,
-            label: core::fmt::Arguments<'_>,
-            value: &str,
-            size: catcard_ui::scroll::Size,
-        ) {
-            let mut name = heapless::String::<40>::new();
-            if name.write_fmt(label).is_err()
-                || catcard_ui::q1::columns(self, &name, value, size).is_err()
-            {
-                self.cut = true;
-            }
-        }
-        fn as_str(&self) -> &str {
-            self.text.as_str()
-        }
-    }
-    impl core::fmt::Write for Text {
-        fn write_str(&mut self, s: &str) -> core::fmt::Result {
-            // `push_str` writes all of `s` or none of it.
-            if self.text.push_str(s).is_err() {
-                self.cut = true;
-                return Err(core::fmt::Error);
-            }
-            Ok(())
-        }
-    }
-
-    // Three kilobytes of text: in a heap block, not on the stack under the signing flow.
-    // No room is a review that cannot be shown, and what is not shown is not signed.
-    let Some(mut held) =
-        crate::heap::room::<heapless::Vec<Text, LINES>>().map(|r| r.fill(heapless::Vec::new()))
-    else {
-        crate::catlog!("sign: no memory for the review page");
-        return Page::Answered(false);
+    // Keep the text of the exceptional input rows in the same bounded heap
+    // used for a review on the OLED. A failed write must never remove a warning.
+    const NOTES: usize = 7 + MAX_RELATIVE_SHOWN;
+    let Some(mut rows) = crate::heap::room::<Vec<Row, NOTES>>().map(|r| r.fill(Vec::new())) else {
+        return false;
     };
-    let texts = &mut *held;
-    // A line with no room is a page that cannot be shown whole, and is not shown.
     let mut lost = false;
-    let mut say = |mut text: Text, small: bool| {
-        text.small = small;
-        if text.cut || texts.push(text).is_err() {
-            lost = true;
-        }
-    };
-
-    if start == 0 {
-        let mut amount = heapless::String::<AMOUNT_LEN>::new();
-        btc(summary.sending, &mut amount);
-        let mut line = Text::new();
-        #[cfg(not(feature = "board-q1"))]
-        let _ = write!(line, "Sending {amount}");
-        #[cfg(feature = "board-q1")]
-        line.columns(
-            format_args!("Sending"),
-            &amount,
-            catcard_ui::scroll::Size::Body,
-        );
-        say(line, false);
-        #[cfg(feature = "board-q1")]
-        {
-            amount.clear();
-            btc(summary.change, &mut amount);
-            let mut line = Text::new();
-            line.columns(
-                format_args!("Change"),
-                &amount,
-                catcard_ui::scroll::Size::Body,
-            );
-            say(line, false);
-        }
-
-        // The fee, or that there is none to state. A foreign input priced on the host's
-        // word alone -- a coinjoin's -- leaves the fee unknown, and "unknown" is what
-        // the screen says: not zero, and not the host's figure. Stock words it the same
-        // way. Source: hw-reference/firmware-features.md §5 "Coinjoin / foreign inputs
-        // supported (fee shown as unknown, with warnings)" [C]
-        let mut line = Text::new();
-        if summary.fee_known {
-            let mut amount = heapless::String::<AMOUNT_LEN>::new();
-            btc(summary.fee, &mut amount);
-            let high = if summary.fee_warn { " HIGH" } else { "" };
-            line.warning = summary.fee_warn;
-            #[cfg(not(feature = "board-q1"))]
-            let _ = write!(line, "Fee {amount} ({}%){high}", summary.fee_percent);
-            #[cfg(feature = "board-q1")]
-            line.columns(
-                format_args!("Fee {}%{high}", summary.fee_percent),
-                &amount,
-                catcard_ui::scroll::Size::Body,
-            );
-            say(line, false);
-        } else {
-            line.warning = true;
-            #[cfg(not(feature = "board-q1"))]
-            let _ = write!(line, "Fee UNKNOWN");
-            #[cfg(feature = "board-q1")]
-            line.columns(
-                format_args!("Fee"),
-                "UNKNOWN",
-                catcard_ui::scroll::Size::Body,
-            );
-            say(line, false);
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(
-                line,
-                "{} input(s) unverified: fee cap not checked",
-                summary.unpriced
-            );
-            say(line, true);
-        }
-
-        let mut line = Text::new();
-        let _ = write!(line, "{} of {} inputs ours", signable, summary.inputs);
-        say(line, true);
-
-        // A computer's request signs only the keys it listed. Inputs this wallet could
-        // sign with another key are left alone, and the review says how many, so a
-        // transaction that comes back short of a signature is not a surprise.
-        if unlisted > 0 {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(line, "{unlisted} more of ours NOT signed: not asked for");
-            say(line, true);
-        }
-
-        // A bare P2PK input has no address to show, so the review says what it is.
-        // Source: hw-reference/firmware-features.md §3 (P2PK signable) [C]
-        if summary.p2pk_inputs > 0 {
-            let mut line = Text::new();
-            let _ = write!(line, "{} P2PK input(s)", summary.p2pk_inputs);
-            say(line, true);
-        }
-
-        // An opted-in transaction is signed under the unified message, which only the
-        // chain that implements that rule verifies. Said here because it is the one
-        // thing about this transaction the owner cannot see from the amounts: everything
-        // else on this screen reads the same either way.
-        #[cfg(feature = "multichain")]
-        if summary.opted_in {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(line, "OPT-IN sighash: fork only");
-            say(line, true);
-        }
-
-        // An unusual sighash type was already warned about on its own screen; the row
-        // here is so the review still says it once the warning is gone.
-        if summary.odd_total > 0 {
-            let mut line = Text::new();
-            line.warning = true;
-            let _ = write!(line, "{} input(s) NOT SIGHASH_ALL", summary.odd_total);
-            say(line, true);
-        }
-
-        // Timelocks, only when set. An absolute lock the network will not enforce --
-        // every input final -- is said to be ineffective rather than left looking like
-        // a promise. Source: hw-reference/firmware-features.md §5 "Relative and absolute
-        // timelocks are surfaced"; help-and-warning-screens.md "odd-locktime" [C]
-        if let Some(lock) = timelock::absolute(psbt) {
-            let mut line = Text::new();
-            let _ = match lock.lock {
-                timelock::Absolute::Height(h) => write!(line, "Locktime: block {h}"),
-                timelock::Absolute::Time(t) => write!(line, "Locktime: unix time {t}"),
-            };
-            if !lock.effective {
-                line.warning = true;
-                let _ = write!(line, " (INEFFECTIVE)");
-            }
-            say(line, true);
-        }
-        let tx = psbt.unsigned_tx();
-        let mut relatives = 0usize;
-        for (input, lock) in timelock::relatives(&tx) {
-            relatives += 1;
-            if relatives > MAX_RELATIVE_SHOWN {
-                continue;
-            }
-            let mut line = Text::new();
-            let _ = match lock {
-                timelock::Relative::Blocks(b) => {
-                    write!(line, "input {input}: wait {b} blocks")
-                }
-                timelock::Relative::Seconds(s) => write!(line, "input {input}: wait {s} s"),
-            };
-            say(line, true);
-        }
-        if relatives > MAX_RELATIVE_SHOWN {
-            let mut line = Text::new();
-            let _ = write!(
-                line,
-                "and {} more timelocked input(s)",
-                relatives - MAX_RELATIVE_SHOWN
-            );
-            say(line, true);
-        }
+    unknown_fee_note(summary, |row| {
+        lost |= row.cut || rows.push(row).is_err();
+    });
+    review_notes(psbt, summary, unlisted, |row| {
+        lost |= row.cut || rows.push(row).is_err();
+    });
+    let mut notes = Vec::<Note, NOTES>::new();
+    for row in rows.iter() {
+        lost |= notes
+            .push(Note {
+                text: row.as_str(),
+                warning: row.warning,
+            })
+            .is_err();
     }
-
-    // Where this page sits, when it does not hold every output: more than a page of them,
-    // or fewer that `review` had to split because they did not fit one.
-    if start > 0 || !last {
-        let mut line = Text::new();
-        let _ = write!(
-            line,
-            "outputs {}-{} of {}",
-            start + 1,
-            start + shown.len(),
-            summary.outputs
-        );
-        say(line, true);
-    }
-
-    for d in shown {
-        let mut amount = heapless::String::<AMOUNT_LEN>::new();
-        btc(d.amount, &mut amount);
-        let mut line = Text::new();
-        // A P2PK output has no address. The next row carries its key.
-        let role = if d.change { "change" } else { "to" };
-        let kind = if d.p2pk {
-            " P2PK"
-        } else if d.address_len == 0 {
-            " (no address)"
+    let mut amount = String::<AMOUNT_LEN>::new();
+    let mut change = String::<AMOUNT_LEN>::new();
+    btc(
+        if summary.change_outputs == summary.outputs {
+            summary.change
         } else {
-            ""
+            summary.sending
+        },
+        &mut amount,
+    );
+    btc(summary.change, &mut change);
+    let mut cost = String::<AMOUNT_LEN>::new();
+    let mut share = String::<32>::new();
+    let fee = if summary.fee_known {
+        btc(summary.fee, &mut cost);
+        let base = if summary.sending == 0 {
+            summary.total_in
+        } else {
+            summary.sending
         };
-        #[cfg(not(feature = "board-q1"))]
-        let _ = write!(line, "{role} {amount}{kind}");
-        #[cfg(feature = "board-q1")]
-        line.columns(
-            format_args!("#{} {role}{kind}", d.index + 1),
-            &amount,
-            catcard_ui::scroll::Size::Small,
-        );
-        say(line, true);
-        if d.address_len > 0 {
-            let mut line = Text::new();
-            let _ = write!(line, "{}", d.address());
-            say(line, true);
-        }
-        // Stock's suspicious-change warning: proven change, on a path no wallet would
-        // choose. Said with the path, so the owner can see for themselves; not a
-        // refusal. Source: hw-reference/firmware-features.md §5 "suspicious change" [C]
-        if let Some(why) = d.unusual {
-            // A path is up to `MAX_STEPS` levels of up to twelve characters each, longer
-            // than a row: written whole here, then shared out over as many rows as it
-            // takes, which the screen wraps as it would one long row.
-            let mut long = heapless::String::<WARNING_LEN>::new();
-            let written = write!(long, "unusual change path ")
-                .and_then(|()| d.write_path(&mut long))
-                .and_then(|()| write!(long, ": {}", why.text()));
-            if written.is_err() {
-                return Page::TooLong;
-            }
-            let mut rest = long.as_str();
-            while !rest.is_empty() {
-                let mut line = Text::new();
-                line.warning = true;
-                let take = row_break(rest, line.text.capacity());
-                let _ = line.write_str(&rest[..take]);
-                say(line, true);
-                rest = &rest[take..];
-            }
-        }
+        lost |= txreview::fee_share(summary.fee, base, summary.fee_percent, &mut share).is_err();
+        Some(Fee {
+            amount: &cost,
+            share: &share,
+            high: summary.fee_warn,
+        })
+    } else {
+        None
+    };
+    if lost {
+        return false;
     }
-
-    let action = if last { "sign" } else { "next page" };
-    // The Q1 keeps a fixed footer, including the action at the end of this page.
+    let totals = txreview::Summary {
+        amount: &amount,
+        change: &change,
+        inputs: summary.inputs,
+        signing: signable,
+        outputs: summary.outputs,
+        change_outputs: summary.change_outputs,
+        fee,
+    };
+    let mut window = [psbtview::Destination::BLANK; PAGE];
+    let mut loaded = None;
+    let load = |i: usize| {
+        let start = i / PAGE * PAGE;
+        if loaded != Some(start) {
+            let count = fill(start, &mut window);
+            if count != (summary.outputs - start).min(PAGE) {
+                return None;
+            }
+            loaded = Some(start);
+        }
+        let d = &window[i - start];
+        if d.index != i || d.address_len > d.address.len() || d.address().len() != d.address_len {
+            return None;
+        }
+        let mut amount = String::new();
+        btc(d.amount, &mut amount);
+        let unusual = if let Some(why) = d.unusual {
+            let mut path = String::new();
+            d.write_path(&mut path).ok()?;
+            Some(Unusual {
+                path,
+                reason: why.text(),
+            })
+        } else {
+            None
+        };
+        Some(Output {
+            amount,
+            address: String::try_from(d.address()).ok()?,
+            change: d.change,
+            p2pk: d.p2pk,
+            unusual,
+        })
+    };
     #[cfg(not(feature = "board-q1"))]
-    {
-        let mut line = Text::new();
-        let _ = write!(
-            line,
-            "{} {action}   {} cancel",
-            display::CONFIRM_KEY,
-            display::CANCEL_KEY
-        );
-        say(line, true);
-    }
-
-    let mut doc: heapless::Vec<Line, { LINES + 1 }> = heapless::Vec::new();
-    let _ = doc.push(Line::title("Sign transaction"));
-    for text in texts.iter() {
-        let mut l = Line::body(text.as_str());
-        if text.small {
-            l = l.small();
+    use txreview::mk::review as run;
+    #[cfg(feature = "board-q1")]
+    use txreview::review as run;
+    run(&totals, &notes, load, |screen| {
+        let mut drawn = false;
+        display::draw_with(ui.panel, &txreview::PALETTE, |c| {
+            #[cfg(feature = "board-q1")]
+            {
+                drawn = screen.draw(c).is_ok();
+            }
+            #[cfg(not(feature = "board-q1"))]
+            {
+                drawn = txreview::mk::draw(c, screen).is_ok();
+            }
+            if !drawn {
+                c.clear();
+            }
+        });
+        if !drawn {
+            return None;
         }
-        #[cfg(feature = "board-q1")]
-        if text.warning {
-            l = l.warning();
+        menu::wait_for_release(ui);
+        let mut events = [Event::Pressed(Key::Cancel); KEYS];
+        let mut keys = Vec::<Key, { KEYS + 1 }>::new();
+        loop {
+            let _ = crate::usbtask::pump();
+            crate::pinentry::pressed_keys(ui.pad, ui.matrix, ui.drbg, &mut events, &mut keys);
+            if keys.contains(&Key::Cancel) {
+                return Some(Key::Cancel);
+            }
+            if let [key @ (Key::Confirm | Key::Digit(5 | 7 | 8 | 9))] = keys.as_slice() {
+                return Some(*key);
+            }
+            display::idle(ui.panel);
         }
-        // Every row may wrap. A row too wide for the panel is otherwise cut at its right
-        // edge -- an amount's last digits, or "HIGH" after a fee -- and still counts as
-        // shown; wrapped, a word wider than the row is split rather than lost.
-        l = l.wrapped();
-        lost |= doc.push(l).is_err();
-    }
-
-    let mut view = ScrollView::build(&doc, display::SCREEN_W, display::SCREEN_H, display::FONTS);
-    // Every line, or none: a page short of its end would scroll to what looks like its end
-    // and offer the key that signs what was cut off.
-    if lost || !view.whole() {
-        return Page::TooLong;
-    }
-    Page::Answered(menu::scroll_choice_with_hint(ui, &mut view, action))
+    })
 }
 
-/// The unusual-change warning at its longest: "unusual change path ", a path of
-/// `signer::MAX_STEPS` levels at up to twelve characters each ("/2147483647h") after its
-/// "m", ": ", and the longest reason with room to spare.
-const WARNING_LEN: usize = 20 + 1 + 12 * signer::MAX_STEPS + 2 + 24;
+/// A row of the review's text, which remembers whether anything written to it was cut
+/// off. A cut warning must prevent approval.
+struct Row {
+    text: heapless::String<88>,
+    cut: bool,
+    warning: bool,
+}
 
-/// Bytes of `text` for one row of at most `cap` bytes: up to and including the last '/'
-/// or ' ' that fits, so a path breaks between its levels, or `cap` when none does. `text`
-/// is ASCII, so every index is a character boundary.
-fn row_break(text: &str, cap: usize) -> usize {
-    if text.len() <= cap {
-        return text.len();
+impl Row {
+    const fn new() -> Self {
+        Self {
+            text: heapless::String::new(),
+            cut: false,
+            warning: false,
+        }
     }
-    text.as_bytes()[..cap]
-        .iter()
-        .rposition(|&b| b == b'/' || b == b' ')
-        .map_or(cap, |i| i + 1)
+
+    fn as_str(&self) -> &str {
+        self.text.as_str()
+    }
+}
+
+impl core::fmt::Write for Row {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        // `push_str` writes all of `s` or none of it.
+        if self.text.push_str(s).is_err() {
+            self.cut = true;
+            return Err(core::fmt::Error);
+        }
+        Ok(())
+    }
 }

@@ -25,6 +25,7 @@ pub mod helpstrip;
 pub mod icons;
 pub mod keypad;
 pub mod menu;
+pub mod mk;
 pub mod nav;
 pub mod pager;
 pub mod pinentry;
@@ -39,7 +40,11 @@ pub mod statusbar;
 pub mod sweep;
 pub mod text;
 pub mod textentry;
+pub mod theme;
 pub mod widgets;
+
+/// Bitcoin transaction review on Q1 and Mk.
+pub mod txreview;
 
 pub use art::Bitmap;
 pub use display::{DisplayBus, Ssd1306};
