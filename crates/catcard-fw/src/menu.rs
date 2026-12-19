@@ -3205,39 +3205,32 @@ fn reg_line(name: &str, v: u32) -> Line {
     s
 }
 
-/// What bring-up found, in the same words the selftest screen used.
+/// What bring-up found, in the same words the selftest screen used: each part's name
+/// and how it came up.
 fn boot_screen(panel: &mut display::Panel, report: &BootReport) {
-    let mut lines: heapless::Vec<Line, MAX_LINES> = heapless::Vec::new();
-
-    let mut l = Line::new();
-    let _ = write!(l, "HAL {}", if report.hal.is_ok() { "ok" } else { "FAIL" });
-    let _ = lines.push(l);
-
-    let mut l = Line::new();
-    let _ = write!(l, "DWT {}", if report.dwt_running { "ok" } else { "FAIL" });
-    let _ = lines.push(l);
-
-    let mut l = Line::new();
-    match report.entropy {
-        Ok(bits) => {
-            let _ = write!(l, "entropy ok {bits} bit");
-        }
-        Err(_) => {
-            let _ = write!(l, "entropy BELOW POLICY");
-        }
-    }
-    let _ = lines.push(l);
-
-    let mut l = Line::new();
+    let pass = |ok: bool| if ok { "ok" } else { "FAIL" };
+    let mut entropy = Line::new();
+    let _ = match report.entropy {
+        Ok(bits) => write!(entropy, "ok, {bits} bit"),
+        Err(_) => write!(entropy, "BELOW POLICY"),
+    };
     // What it is running on, and what it was built for, when those differ.
+    let mut board = Line::new();
     let running = crate::running_board();
     let _ = if running == crate::BOARD_NAME {
-        write!(l, "board {running}")
+        write!(board, "{running}")
     } else {
-        write!(l, "board {running} (built {})", crate::BOARD_NAME)
+        write!(board, "{running} (built {})", crate::BOARD_NAME)
     };
-    let _ = lines.push(l);
-    info(panel, "Boot", &lines);
+    let rows = [
+        ("HAL", pass(report.hal.is_ok())),
+        ("DWT", pass(report.dwt_running)),
+        ("entropy", entropy.as_str()),
+        ("board", board.as_str()),
+    ];
+    display::draw(panel, |c| {
+        catcard_ui::widgets::facts(c, &display::LAYOUT, "Boot", &rows);
+    });
 }
 
 fn prng_screen(panel: &mut display::Panel, s: catcard_entropy::DrbgStats, sample: Option<u32>) {
@@ -11547,17 +11540,38 @@ fn stored_key_shown(
 /// last word has been on screen. The previous version advanced on *any* key, which is
 /// how a held key walked through a page of someone's backup before they could read it.
 pub(crate) fn show_words(ui: &mut Ui<'_>, m: &catcard_wallet::bip39::Mnemonic) {
-    let texts = word_texts(m);
-    let mut lines: heapless::Vec<catcard_ui::scroll::Line, 27> = heapless::Vec::new();
-    let _ = lines.push(catcard_ui::scroll::Line::title("Write these down"));
-    // The same words as BitCan glyphs, for an owner who keeps them that way.
+    use catcard_ui::scroll::Line as Row;
+    // Two columns where the panel is wide enough for them, so a 12-word backup is one
+    // screen, written down without scrolling; one a line on the narrow panels.
+    let two = display::FONTS.colour;
+    let texts = if two { word_pairs(m) } else { word_texts(m) };
+    let mut heading = Line::new();
+    let title = if two {
+        let _ = write!(heading, "Write down {} words", m.word_count());
+        heading.as_str()
+    } else {
+        let _ = write!(heading, "Write {} words", m.word_count());
+        heading.as_str()
+    };
+    let mut lines: heapless::Vec<Row, 27> = heapless::Vec::new();
     let alt = cfg!(not(feature = "board-mk3"));
-    if alt {
-        let _ = lines.push(catcard_ui::scroll::Line::body("1: show as BitCan").small());
+    // On Mk4/5 the alternate view shares the title row so the first
+    // three complete words fit, just as on Mk3.
+    if alt && !two {
+        let _ = lines.push(Row::body(title).small().aside("1: BitCan"));
+    } else {
+        let _ = lines.push(Row::title(title));
+        if alt {
+            let _ = lines.push(Row::body("1: show as BitCan").small().muted());
+        }
     }
-    for s in &texts {
-        // Secret, so each word carries the ragged sensitive-line marker.
-        let _ = lines.push(catcard_ui::scroll::Line::body(s).secret());
+    for (i, s) in texts.iter().enumerate() {
+        // A rule between each block of twelve.
+        if two && i > 0 && i % PAIR_ROWS == 0 {
+            let _ = lines.push(Row::divider());
+        }
+        // Secret, so each row carries the ragged sensitive-line marker.
+        let _ = lines.push(Row::body(s).secret());
     }
     // `require_end`: Confirm will not finish until every word has been on screen. The
     // glyphs have the same gate, and finishing them finishes this; backing out of them
@@ -11571,6 +11585,31 @@ pub(crate) fn show_words(ui: &mut Ui<'_>, m: &catcard_wallet::bip39::Mnemonic) {
             return;
         }
     }
+}
+
+/// Rows in a block of [`word_pairs`]: twelve words, two to a row.
+const PAIR_ROWS: usize = 6;
+
+/// The numbered words of a mnemonic two to a row, `" 1  orbit      7  tunnel"`, in
+/// blocks of twelve. Each block reads down its left column and then down its right, the
+/// way a backup card is numbered, so a 12-word mnemonic is one block and a 24-word one is
+/// two: 1 to 12, then 13 to 24. A block short of twelve words splits them evenly.
+pub(crate) fn word_pairs(m: &catcard_wallet::bip39::Mnemonic) -> heapless::Vec<Line, 24> {
+    let words: heapless::Vec<&str, 24> = m.words().collect();
+    let mut out = heapless::Vec::new();
+    for (b, block) in words.chunks(2 * PAIR_ROWS).enumerate() {
+        let rows = block.len().div_ceil(2);
+        for r in 0..rows {
+            let mut s = Line::new();
+            let n = b * 2 * PAIR_ROWS + r;
+            let _ = write!(s, "{:2}  {:<8}", n + 1, block[r]);
+            if let Some(w) = block.get(rows + r) {
+                let _ = write!(s, "   {:2}  {w}", n + rows + 1);
+            }
+            let _ = out.push(s);
+        }
+    }
+    out
 }
 
 /// The numbered words of a mnemonic as `"NN  word"` strings, for a document.
@@ -11600,7 +11639,6 @@ fn about_screen(panel: &mut display::Panel) {
 /// The STM32 in this device: part, silicon revision, flash, and where on which wafer the
 /// die was cut, from the factory unique ID.
 fn chip_screen(panel: &mut display::Panel) {
-    let mut lines: heapless::Vec<Line, 6> = heapless::Vec::new();
     // SAFETY: reads of always-mapped ID registers, each checked on a locked unit first.
     let (uid, (dev, rev), kb) = unsafe {
         (
@@ -11615,27 +11653,29 @@ fn chip_screen(panel: &mut display::Panel) {
         catcard_board::spec::Mcu::Stm32L496 => "STM32L496RGT6",
         catcard_board::spec::Mcu::Stm32L4S5 => "STM32L4S5VIT6",
     };
-    let _ = lines.push(Line::try_from(part).unwrap_or_default());
-    let mut l = Line::new();
-    let _ = write!(l, "ID {:03X} rev {:04X}, {} KB", dev, rev, kb);
-    let _ = lines.push(l);
-    let mut l = Line::new();
-    let _ = l.push_str("Lot ");
+    let mut id = Line::new();
+    let _ = write!(id, "{:03X} rev {:04X}, {} KB", dev, rev, kb);
+    let mut lot = Line::new();
     for c in die.lot() {
-        let _ = l.push(c);
+        let _ = lot.push(c);
     }
-    let _ = write!(l, ", wafer {}", die.wafer);
-    let _ = lines.push(l);
-    let mut l = Line::new();
-    let _ = write!(l, "Die X {}, Y {}", die.x, die.y);
-    let _ = lines.push(l);
-    let mut l = Line::new();
-    let _ = l.push_str("UID ");
+    let _ = write!(lot, ", wafer {}", die.wafer);
+    let mut at = Line::new();
+    let _ = write!(at, "X {}, Y {}", die.x, die.y);
+    let mut hex = Line::new();
     for b in uid {
-        let _ = write!(l, "{:02X}", b);
+        let _ = write!(hex, "{:02X}", b);
     }
-    let _ = lines.push(l);
-    info(panel, "STM32", &lines);
+    let rows = [
+        ("part", part),
+        ("ID", id.as_str()),
+        ("lot", lot.as_str()),
+        ("die", at.as_str()),
+        ("UID", hex.as_str()),
+    ];
+    display::draw(panel, |c| {
+        catcard_ui::widgets::facts(c, &display::LAYOUT, "STM32", &rows);
+    });
 }
 
 /// The log, as lines for the pager.

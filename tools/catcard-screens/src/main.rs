@@ -46,8 +46,23 @@ const SCREENS: &[Preview] = &[
     },
     Preview {
         name: "approval",
-        palette: art::PALETTE,
+        palette: catcard_ui::theme::PAGE,
         paint: approval,
+    },
+    Preview {
+        name: "approval-rng",
+        palette: catcard_ui::theme::PAGE,
+        paint: |c| approval::draw(c, &FONTS, &q1::rng_approval()),
+    },
+    Preview {
+        name: "seed-words",
+        palette: catcard_ui::theme::LIST,
+        paint: |c| backup(c, 12, false),
+    },
+    Preview {
+        name: "seed-end",
+        palette: catcard_ui::theme::LIST,
+        paint: |c| backup(c, 24, true),
     },
     Preview {
         name: "address",
@@ -178,6 +193,56 @@ fn settings(c: &mut Surface<'_>) {
             scroll::render(body, &view);
         },
     );
+}
+
+const WORDS: [&str; 24] = [
+    "orbit", "lantern", "cactus", "velvet", "harbor", "glimpse", "tunnel", "pepper", "anchor",
+    "meadow", "fossil", "ripple", "candle", "walnut", "summit", "breeze", "copper", "island",
+    "marble", "thrive", "pocket", "saddle", "violin", "zebra",
+];
+
+/// `menu::word_pairs`: two numbered words a row, each block of twelve read down its left
+/// column, then down its right.
+fn word_pairs(words: &[&str]) -> Vec<String> {
+    const ROWS: usize = 6;
+    let mut out = Vec::new();
+    for (b, block) in words.chunks(2 * ROWS).enumerate() {
+        let rows = block.len().div_ceil(2);
+        for r in 0..rows {
+            let n = b * 2 * ROWS + r;
+            let mut s = format!("{:2}  {:<8}", n + 1, block[r]);
+            if let Some(w) = block.get(rows + r) {
+                s += &format!("   {:2}  {w}", n + rows + 1);
+            }
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// `menu::show_words` on the Q1: the numbered words two to a row, each secret, behind
+/// the ragged sensitive-line marker, a rule between blocks of twelve. Sample words, not
+/// a seed.
+fn backup(c: &mut Surface<'_>, count: usize, end: bool) {
+    let words = &WORDS[..count];
+    let texts = word_pairs(words);
+    let heading = format!("Write down {} words", words.len());
+    let mut lines = vec![
+        Line::title(&heading),
+        Line::body("1: show as BitCan").small().muted(),
+    ];
+    for (i, t) in texts.iter().enumerate() {
+        if i > 0 && i % 6 == 0 {
+            lines.push(Line::divider());
+        }
+        lines.push(Line::body(t).secret());
+    }
+    let mut view = ScrollView::build(&lines, c.width(), c.height(), FONTS)
+        .with_scramble(catcard_ui::pager::Scramble::new(0x5eed_1234));
+    if end {
+        view.set_off(view.max_off());
+    }
+    scroll::render(c, &view);
 }
 
 fn approval(c: &mut Surface<'_>) {

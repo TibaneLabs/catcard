@@ -284,6 +284,26 @@ fn natural_width(l: &Layout<'_>, f: &Field<'_>, scale: usize) -> Option<usize> {
     Some(label + content.max(shown))
 }
 
+/// Where the card these rows make sits across `c`: its left edge and its width. For a screen that puts something in line with the card -- a caption over it.
+///
+/// As wide as the widest row needs for the most it can hold, and no wider: a six-digit
+/// field that spans the panel says "type a lot here". A row with no maximum takes the
+/// whole width. Sized by capacity, never by what is in it now, so the card keeps its
+/// shape as it fills -- and as a placeholder replaces the content, which keeps the row's
+/// own size.
+pub fn extent<C: Canvas + ?Sized>(c: &C, l: &Layout<'_>, fields: &[Field<'_>]) -> (usize, usize) {
+    let (width, scale) = (c.width(), mark_scale(c.height()));
+    let pad = 2 * l.margin;
+    let full = width.saturating_sub(2 * pad);
+    let w = fields
+        .iter()
+        .map(|f| natural_width(l, f, scale).map_or(full, |n| n + 2 * pad))
+        .max()
+        .unwrap_or(full)
+        .min(full);
+    (width.saturating_sub(w) / 2, w)
+}
+
 /// Total height of the card these rows make.
 pub fn height(c_height: usize, l: &Layout<'_>, fields: &[Field<'_>]) -> usize {
     let scale = mark_scale(c_height);
@@ -307,29 +327,18 @@ pub fn stack<C: Canvas + ?Sized>(
     }
     let scale = mark_scale(c.height());
     let pad = 2 * l.margin;
-    // As wide as the widest row needs for the most it can hold, and no wider: a six-digit
-    // field that spans the panel says "type a lot here". A row with no maximum takes the
-    // whole width. Sized by capacity, never by what is in it now, so the card keeps its
-    // shape as it fills -- and as a placeholder replaces the content, which keeps the
-    // row's own size.
-    let full = c.width().saturating_sub(2 * pad);
-    let w = fields
-        .iter()
-        .map(|f| natural_width(l, f, scale).map_or(full, |n| n + 2 * pad))
-        .max()
-        .unwrap_or(full)
-        .min(full);
-    let x = c.width().saturating_sub(w) / 2;
+    let (x, w) = extent(c, l, fields);
     let total: usize = fields.iter().map(|f| row_height(l, f, scale)).sum();
 
     // The card, then the content on top of it.
     match skin {
         Skin::Paper => c.fill_rect(x, y, w, total, INK),
         Skin::Outline => {
-            c.fill_rect(x, y, w, 1, INK);
-            c.fill_rect(x, y + total.saturating_sub(1), w, 1, INK);
-            c.fill_rect(x, y, 1, total, INK);
-            c.fill_rect(x + w.saturating_sub(1), y, 1, total, INK);
+            let border = crate::theme::RULE;
+            c.fill_rect(x, y, w, 1, border);
+            c.fill_rect(x, y + total.saturating_sub(1), w, 1, border);
+            c.fill_rect(x, y, 1, total, border);
+            c.fill_rect(x + w.saturating_sub(1), y, 1, total, border);
         }
     }
     let ink = match skin {
@@ -365,6 +374,35 @@ pub fn stack<C: Canvas + ?Sized>(
         row_y += h;
     }
     y + total
+}
+
+/// A typing page on a panel with room: what the page is across the top over a rule, the
+/// field's name over the card in the secondary ink, the card with only what was typed in
+/// it, and `hint` under it. Returns the row under the hint.
+///
+/// The OLED's pages keep their own layout: sixty-four rows have no room for a caption.
+#[allow(clippy::too_many_arguments)]
+pub fn page<C: Canvas + ?Sized>(
+    c: &mut C,
+    l: &Layout<'_>,
+    head: &str,
+    label: &str,
+    fields: &[Field<'_>],
+    skin: Skin,
+    caret: bool,
+    hint: &str,
+) -> usize {
+    use crate::widgets::{caption, header};
+    c.clear();
+    let y = header(c, l, head);
+    let (x, _) = extent(c, l, fields);
+    let y = if label.is_empty() {
+        y
+    } else {
+        caption(c, l, x, y, label)
+    };
+    let below = stack(c, l, y, fields, skin, caret);
+    crate::widgets::hint(c, l, below + 8, hint)
 }
 
 /// The characters, wrapped, with the end of the text always on screen.
